@@ -20,6 +20,7 @@ exibir_botao_voltar()
 # Lógica principal da aplicação
 if 'modo' not in st.session_state:
     st.session_state.modo = "padrão"
+    
 
 # Tela de seleção inicial
 if st.session_state.modo == "padrão":
