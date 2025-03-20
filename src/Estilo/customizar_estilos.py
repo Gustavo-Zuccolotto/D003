@@ -1,0 +1,94 @@
+import streamlit as st
+
+# Estilos CSS personalizados
+CSS = """
+body {
+    background-color: #bbbbbb;
+}
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px;
+    border-bottom: 2px solid #01a9e0;
+    margin-bottom: 20px;
+}
+.header img {
+    height: 60px;
+}
+.header h1 {
+    color: #01a9e0;
+    font-family: Arial, sans-serif;
+    margin: 0;
+}
+.kpi {
+    text-align: center;
+    padding: 20px;
+    margin: 10px;
+    border-radius: 10px;
+    background-color: #f9f9f9;
+    border: 1px solid #ddd;
+}
+.kpi h3 {
+    color: #01a9e0;
+    font-size: 30px;
+    margin-bottom: 10px;
+}
+.kpi p {
+    font-size: 26px;
+    color: #626366;
+    font-weight: bold;
+}
+.section-title {
+    margin-top: 40px;
+    font-size: 28px;
+    color: #626366;
+    font-weight: bold;
+}
+.separator {
+    border: 1px solid #ddd;
+    margin: 20px 0;
+}
+div.stButton > button:first-child {
+    padding: 25px;
+    font-size: 28px !important;
+    width: 100%;
+    height: 100px;
+    margin: 10px 0;
+    border: 2px solid #01a9e0;
+    border-radius: 15px;
+    background: white;
+    color: #01a9e0;
+    transition: all 0.3s;
+}
+div.stButton > button:first-child:hover {
+    background: #01a9e0;
+    color: white !important;
+    transform: scale(1.05);
+    font-size: 28px !important;
+}
+div.stDownloadButton > button {
+    font-size: 28px !important;
+    padding: 25px !important;
+    border: 2px solid #01a9e0 !important;
+    border-radius: 15px !important;
+    background: white !important;
+    color: #01a9e0 !important;
+    transition: all 0.3s !important;
+}
+div.stDownloadButton > button:hover {
+    background: #01a9e0 !important;
+    color: white !important;
+    transform: scale(1.05);
+}
+div.stDownloadButton button div p {
+    font-size: 34px !important;
+    margin-bottom: 8px !important;
+}
+"""
+
+def carregar_estilos():
+    """
+    Carrega os estilos CSS personalizados na aplicação.
+    """
+    st.markdown(f"<style>{CSS}</style>", unsafe_allow_html=True)
