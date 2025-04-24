@@ -3,7 +3,7 @@ import streamlit as st
 # Estilos CSS personalizados
 CSS = """
 body {
-    background-color: #bbbbbb;
+    background-color: #ffffff;
 }
 .header {
     display: flex;
@@ -84,6 +84,20 @@ div.stDownloadButton > button:hover {
 div.stDownloadButton button div p {
     font-size: 34px !important;
     margin-bottom: 8px !important;
+}
+
+.stButton>button {
+    font-size: 18px !important;
+    padding: 12px 24px !important;
+    border-radius: 8px !important;
+    margin: 8px 0 !important;
+    transition: all 0.3s !important;
+}
+
+.stDownloadButton>button {
+    background-color: #01a9e0 !important;
+    color: white !important;
+    border: none !important;
 }
 """
 

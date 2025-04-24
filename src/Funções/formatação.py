@@ -7,7 +7,7 @@ def formatar_dataframe(df):
     colunas_numericas = {
         'Valor Total Líquido': '%.2f',
         'Quantidade': '%d',
-        'preço unitário sem imposto': '%.2f'
+        'Preço unitário sem imposto': '%.2f'
     }
     for coluna, formato in colunas_numericas.items():
         if coluna in df_formatado.columns:
