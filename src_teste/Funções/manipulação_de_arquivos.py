@@ -1,46 +1,3 @@
-# import pandas as pd
-# import streamlit as st
-
-# def carregar_dados(arquivo):
-#     try:
-#         if arquivo is None:
-#             return pd.DataFrame()
-#         dados = pd.read_excel(arquivo, dtype={'Material': str}, keep_default_na=False)
-#         for col in ['Material', 'Centro']:
-#             if col not in dados.columns:
-#                 st.error(f"Coluna obrigatória não encontrada: {col}")
-#                 return pd.DataFrame()
-#         return dados
-#     except Exception as e:
-#         st.error(f"Erro ao carregar arquivo: {str(e)}")
-#         return pd.DataFrame()
-
-# def carregar_codigos_ref(arquivo):
-#     try:
-#         if arquivo is None:
-#             return []
-#         df = pd.read_excel(arquivo, dtype=str)
-#         df.columns = df.columns.str.strip().str.lower().str.replace('[^a-z0-9_]', '', regex=True)
-#         col_ref = next((col for col in df.columns if 'itensref' in col), None)
-#         if not col_ref:
-#             st.error("Coluna 'Itens Ref' não encontrada!")
-#             st.write("Colunas disponíveis:", df.columns.tolist())
-#             return []
-#         codigos = (
-#             df[col_ref]
-#             .astype(str)
-#             .str.strip()
-#             .str.replace(r'\D+', '', regex=True)
-#             .str.lstrip('0')
-#         )
-#         codigos = codigos[(codigos != '') & (codigos != 'nan')]
-#         codigos_validos = codigos[codigos.str.isdigit()].astype(int).unique()
-#         st.success(f"✅ {len(codigos_validos)} códigos válidos carregados!")
-#         st.write("Amostra de códigos:", codigos_validos[:10])
-#         return codigos_validos.tolist()
-#     except Exception as e:
-#         st.error(f"Erro ao processar códigos: {str(e)}")
-#         return []
 
 import pandas as pd
 import streamlit as st
@@ -133,21 +90,18 @@ def carregar_inputs_manuais(ano: int):
         inflacao = 0.0
         if "% Taxa Financeira" in xls.sheet_names:
             df_taxa = pd.read_excel(xls, sheet_name="% Taxa Financeira", header=None)
-            # A inflação está na célula C2, que corresponde a iloc[1, 2] (linha 2, coluna 3, base 0)
+            #
             inflacao = df_taxa.iloc[1, 2]
             if pd.isna(inflacao):
                 st.warning("Valor de inflação não encontrado na célula C2 da aba '% Taxa Financeira'. Usando 0.0.")
                 inflacao = 0.0
-            if inflacao > 1: # Assumindo que pode ser inserido como 5 para 5%
+            if inflacao > 1: 
                 inflacao = inflacao / 100
         else:
             st.warning(f"Aba '% Taxa Financeira' não encontrada em {file_name}. Usando inflação de 0.0.")
             inflacao = 0.0
 
-        # Inputs Fixos: Esta seção foi adicionada com valores de exemplo, pois uma aba "Inputs Fixos"
-        # não foi observada nas planilhas de exemplo fornecidas.
-        # VOCÊ DEVE AJUSTAR ISSO PARA A FORMA REAL COMO SEUS INPUTS FIXOS SÃO FORNECIDOS
-        # (e.g., de uma aba específica, se existirem).
+
         inputs_fixos_data = {
             'Nome do Parâmetro': ['% Frete de Aquisição', '% Perda de Fusão', 'Prêmio', 'Prêmio Metal'],
             'Valor': [0.05, 0.03, 10.0, 5.0] # Valores de exemplo, ajuste conforme necessário

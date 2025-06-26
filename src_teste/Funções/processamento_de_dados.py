@@ -1,341 +1,3 @@
-# import pandas as pd
-# import numpy as np
-# import streamlit as st
-# from datetime import datetime
-# import os
-# from pathlib import Path
-
-# COLUNAS_OBRIGATORIAS = ['Material', 'Centro', 'Quantidade', 'Preço unitário']
-# COLUNAS_IMPOSTOS = ['Valor do PIS', 'Valor da COFINS', 'Valor ICMS']
-# GRUPOS_ESPECIAIS = {'10': '21'}
-# COLUNAS_COMPARATIVAS = {
-#     'custo_medio_anterior': {
-#         'coluna_busca': 'Material',
-#         'coluna_retorno': 'Preço Médio',
-#         'nome_aba': 'Planilha'
-#     }
-# }
-
-# CAMBIO = -0.02
-
-
-# def carregar_inflacao():
-#     try:
-#         caminho_planilha = r'C:\NEO\D003\src_teste\Inputs_Manuais_2024.xlsx'
-#         df_taxa = pd.read_excel(caminho_planilha, sheet_name="% Taxa Financeira", header=None)
-#         inflacao = df_taxa.iloc[1, 4]
-#         if pd.isna(inflacao):
-#             raise ValueError("Valor de inflação não encontrado.")
-#         if inflacao > 1:
-#             inflacao = inflacao / 100
-#         return float(inflacao)
-#     except Exception as e:
-#         st.error(f"Erro ao carregar a taxa de inflação: {e}")
-#         return 0.0
-
-
-# INFLACAO = carregar_inflacao()
-# print(f"Taxa de inflação carregada: {INFLACAO:.2%}")
-
-
-# # def processar_itens(dados, codigos_ref, centros_selecionados):
-# #     return _processar_dados(dados, codigos_ref, centros_selecionados, tipo='itens')
-
-# import pandas as pd
-# from pathlib import Path
-
-# def processar_itens(df, codigos_ref, centros, df_indicadores, inputs_fixos, inputs_itens):
-#     df = df[df['Centro'].astype(str).isin(centros)]
-#     df = df[df['Material'].isin(codigos_ref)]
-
-#     agrupado = df.groupby(['Material', 'Descrição do item'], as_index=False).agg({
-#         'Valor Total Líquido': 'sum',
-#         'Quantidade': 'sum'
-#     })
-
-#     agrupado = agrupado.rename(columns={
-#         'Material': 'Código',
-#         'Descrição do item': 'Descricao',
-#         'Valor Total Líquido': 'Valor_Liquido'
-#     })
-
-#     agrupado['Preço Médio Real'] = agrupado['Valor_Liquido'] / agrupado['Quantidade']
-
-#     agrupado = agrupado.merge(inputs_itens[['Código', 'Indexador', 'Principais MP', '% Mercado', 'MO', 'Número de dias']],
-#                                on='Código', how='left')
-
-#     mes_atual = df_indicadores['Mês'].iloc[0].lower()
-#     ano_atual = df_indicadores['Ano'].iloc[0]
-
-#     linha_atual = df_indicadores[(df_indicadores['Ano'] == ano_atual) & (df_indicadores['Mês'].str.lower() == mes_atual)]
-#     if linha_atual.empty:
-#         raise ValueError("Não foi possível encontrar os indicadores para o mês atual.")
-
-#     linha_anterior = df_indicadores[(df_indicadores['Ano'] == df_indicadores['Ano Ref. Anterior'].iloc[0]) &
-#                                     (df_indicadores['Mês'].str.lower() == df_indicadores['Mês Ref. Anterior'].iloc[0].lower())]
-
-#     if linha_anterior.empty:
-#         raise ValueError("Não foi possível encontrar os indicadores do mês anterior.")
-
-#     linha_atual = linha_atual.iloc[0]
-#     linha_anterior = linha_anterior.iloc[0]
-
-#     agrupado['Referência de Mercado'] = agrupado.apply(
-#         lambda row: calcular_ref_mercado_itens(row, linha_atual, linha_anterior, inputs_fixos), axis=1
-#     )
-
-#     agrupado['Saving'] = agrupado['Valor_Liquido'] - agrupado['Quantidade'] * agrupado['Referência de Mercado']
-#     agrupado['Saving %'] = agrupado['Saving'] / agrupado['Valor_Liquido'] * 100
-
-#     return agrupado
-
-# def calcular_ref_mercado_itens(row, linha_atual, linha_anterior, inputs_fixos):
-#     preco_anterior = row['Preço Médio Real'] if pd.notna(row['Preço Médio Real']) else 0
-#     mp = row['Principais MP']
-#     idx_nome = f"Variação {row['Indexador']} (%)"
-#     idx = linha_atual.get(idx_nome, 0) / 100 if pd.notna(linha_atual.get(idx_nome)) else 0
-
-#     if pd.isna(mp):
-#         return preco_anterior * (1 + idx)
-#     else:
-#         mp_atual = calcular_mp_metais(mp, linha_atual, inputs_fixos)
-#         mp_anterior = calcular_mp_metais(mp, linha_anterior, inputs_fixos)
-#         frete = mp_anterior * inputs_fixos['% Frete de Aquisição'].values[0]
-#         perda_fusao = mp_anterior * inputs_fixos['% Perda de Fusão'].values[0]
-#         pct_mercado = row['% Mercado'] if pd.notna(row['% Mercado']) else 1
-#         taxa_financeira = calcular_taxa_financeira_itens(row, mp_anterior, perda_fusao)
-#         mdo = row['MO'] if pd.notna(row['MO']) else 0
-
-#         return (mp_atual + frete + taxa_financeira + mdo + perda_fusao) * pct_mercado
-
-# def calcular_taxa_financeira_itens(row, mp_anterior, perda_fusao):
-#     dias = row['Número de dias'] if pd.notna(row['Número de dias']) else 30
-#     taxa = calcular_juros_compostos_itens(dias, row)
-#     mdo = row['MO'] if pd.notna(row['MO']) else 0
-#     return (mp_anterior + perda_fusao + mdo) * taxa
-
-# def calcular_juros_compostos_itens(dias, row):
-#     tbf = row.get('TBF Estimada') or 0
-#     tbf = tbf / 100
-#     fator = dias / 30
-#     return (1 + tbf) ** fator - 1
-
-# def calcular_mp_metais(mp, linha_indicadores, inputs_fixos):
-#     dolar = linha_indicadores['Dólar Médio'] or 0
-#     cobre = linha_indicadores['Cobre'] or 0
-#     zinco = linha_indicadores['Zinco'] or 0
-#     chumbo = linha_indicadores['Chumbo'] or 0
-#     niquel = linha_indicadores['Níquel'] or 0
-#     paladio = linha_indicadores['Paládio'] or 0
-#     premio = inputs_fixos['Prêmio'].values[0] if 'Prêmio' in inputs_fixos.columns else 0
-
-#     if mp == "Sucata Bronze":
-#         return cobre * dolar * 0.75 / 1000
-#     elif mp == "Sucata Latao":
-#         return cobre * dolar * 0.8 / 1000
-#     elif mp == "Liga Forja (CuZnPb)":
-#         return (((cobre * 0.59) + (zinco * 0.39) + (chumbo * 0.02)) * dolar) * 1.18 / 1000
-#     elif mp == "Liga CLA (CuZnPb)":
-#         return (((cobre * 0.61) + (zinco * 0.36) + (chumbo * 0.03)) * dolar) * 1.18 / 1000
-#     elif mp == "Liga baixo chumbo (CuZnPb)":
-#         return (((cobre * 0.62) + (zinco * 0.36) + (chumbo * 0.02)) * dolar) * 1.18 / 1000
-#     elif mp in ["Liga fio máq. 63/37 (CuZnPb)", "Liga cartucho 70/30 (CuZnPb)",
-#                 "Liga fio máq. 65/35 (CuZnPb)", "Liga fio máq. 67/33 (CuZnPb)"]:
-#         return (((cobre * 0.63) + (zinco * 0.37)) * dolar) * 1.18 / 1000
-#     elif mp in ["Corpo hidrometro", "Cobre"]:
-#         return (cobre * dolar) / 1000
-#     elif mp == "Níquel":
-#         return (niquel * dolar) / 1000
-#     elif mp == "Paládio":
-#         return paladio * dolar * 5.1 / 31.1035
-#     elif mp == "Zinco":
-#         return (zinco + premio) * dolar / 1000
-#     else:
-#         return 0
-
-
-
-# def processar_loucas(dados, codigos_ref, centros_selecionados, ref_file=None):
-#     return _processar_dados(dados, codigos_ref, centros_selecionados, tipo='loucas', ref_file=ref_file)
-
-
-# def _processar_dados(dados, codigos_ref, centros_selecionados, tipo, ref_file=None):
-#     try:
-#         dados_filtrados = _validar_e_preparar_dados(dados.copy(), COLUNAS_OBRIGATORIAS)
-#         dados_filtrados = _aplicar_filtro_iva(dados_filtrados, manter_com_f=(tipo == 'itens'))
-#         dados_filtrados = _processar_valores(dados_filtrados)
-#         dados_filtrados = _processar_grupos_especiais(dados_filtrados, GRUPOS_ESPECIAIS)
-#         dados_filtrados = _aplicar_filtros_finais(dados_filtrados, codigos_ref, centros_selecionados)
-#         resultado = _consolidar_resultados(dados_filtrados)
-#         resultado = _adicionar_data(resultado, dados)
-#         if tipo == 'loucas' and ref_file is not None:
-#             resultado = _adicionar_colunas_comparativas(resultado, ref_file)
-#         return resultado.round(2)
-#     except Exception as e:
-#         st.error(f"Erro no processamento ({tipo}): {str(e)}")
-#         return pd.DataFrame()
-
-
-# def _adicionar_colunas_comparativas(resultado, ref_file):
-#     try:
-#         if ref_file is None:
-#             st.warning("Arquivo de referência não fornecido para comparação histórica.")
-#             return resultado
-
-#         xls = pd.ExcelFile(ref_file)
-#         aba_ref = COLUNAS_COMPARATIVAS['custo_medio_anterior']['nome_aba']
-
-#         if aba_ref not in xls.sheet_names:
-#             st.error(f"A aba '{aba_ref}' não foi encontrada no arquivo '{ref_file.name}'. Abas disponíveis: {', '.join(xls.sheet_names)}")
-#             return resultado
-
-#         dados_ref = pd.read_excel(ref_file, sheet_name=aba_ref)
-#         col_busca = COLUNAS_COMPARATIVAS['custo_medio_anterior']['coluna_busca']
-#         col_retorno = COLUNAS_COMPARATIVAS['custo_medio_anterior']['coluna_retorno']
-
-#         if col_busca not in dados_ref.columns or col_retorno not in dados_ref.columns:
-#             st.error(f"Colunas '{col_busca}' ou '{col_retorno}' não encontradas na aba '{aba_ref}'")
-#             return resultado
-
-#         dados_ref['Material'] = dados_ref['Material'].astype(str).str.extract(r'(\d+)')[0].str[:8]
-#         dados_ref = dados_ref.dropna(subset=['Material'])
-
-#         resultado['Material_Comparacao'] = resultado['Material'].astype(str).str.replace(r'\D+', '', regex=True).str[-8:]
-#         dados_ref['Material'] = dados_ref['Material'].astype(str).str.replace(r'\D+', '', regex=True).str[-8:]
-
-#         mapa_custos = dados_ref.set_index('Material')[col_retorno].dropna().to_dict()
-#         chaves_validas = resultado['Material_Comparacao'].isin(mapa_custos.keys())
-#         st.write("Qtd de correspondências encontradas:", chaves_validas.sum())
-
-#         resultado['Custo Médio - Ano Anterior'] = resultado['Material_Comparacao'].map(mapa_custos).fillna(0)
-
-#         mask = resultado['Quantidade'] > 0
-#         resultado.loc[mask, 'Referência de Mercado'] = (
-#             resultado.loc[mask, 'Custo Médio - Ano Anterior'] * (1 + INFLACAO) * (1 + CAMBIO)
-#         )
-#         resultado.loc[~mask, 'Referência de Mercado'] = 0
-
-#         resultado.drop(columns=['Material_Comparacao'], inplace=True)
-#         resultado['Saving'] = (resultado['Referência de Mercado'] - resultado['Custo Médio - Ano Anterior']) * resultado['Quantidade']
-#         resultado['Saving%'] = np.where(
-#             resultado['Valor Total Líquido'] != 0,
-#             (resultado['Saving'] / resultado['Valor Total Líquido']) * 100,
-#             0
-#         )
-
-#         st.success("Dados comparativos adicionados com sucesso!")
-#         return resultado
-#     except Exception as e:
-#         st.error(f"Erro detalhado ao processar dados comparativos: {str(e)}")
-#         return resultado
-
-# def _validar_e_preparar_dados(dados, colunas_obrigatorias):
-#     """Verifica colunas obrigatórias e prepara dados"""
-#     for col in colunas_obrigatorias:
-#         if col not in dados.columns:
-#             raise ValueError(f"Coluna obrigatória ausente: {col}")
-    
-
-#     dados['Material'] = dados['Material'].astype(str).str.strip()
-#     dados['Material'] = dados['Material'].str.replace(r'\D+', '', regex=True).str.lstrip('0')
-#     dados = dados[dados['Material'] != '']
-    
-#     return dados
-
-# def _aplicar_filtro_iva(dados, manter_com_f=True):
-#     """Aplica filtro de IVA conforme configuração"""
-#     if 'Código do IVA' in dados.columns:
-#         filtro = dados['Código do IVA'].astype(str).str.startswith('F')
-#         return dados[filtro if manter_com_f else ~filtro]
-#     return dados
-
-# def _processar_valores(dados):
-#     """Processa valores monetários e quantidades"""
-
-#     if 'Unidade de medida' in dados.columns:
-#         mask_mil = dados['Unidade de medida'].isin(['MIL', 'MI'])
-#         mask_ct = dados['Unidade de medida'] == 'CT'
-        
-#         dados.loc[mask_mil, 'Preço unitário'] /= 1000
-#         dados.loc[mask_mil, 'Quantidade'] *= 1000
-#         dados.loc[mask_ct, 'Preço unitário'] /= 100
-#         dados.loc[mask_ct, 'Quantidade'] *= 100
-    
-#     #Cálculo de totais
-#     dados['Valor Total'] = dados['Quantidade'] * dados['Preço unitário']
-    
-#     #Cálculo de impostos (com fallback para 0)
-#     for imposto in COLUNAS_IMPOSTOS:
-#         if imposto not in dados.columns:
-#             dados[imposto] = 0.0
-    
-#     dados['Valor Total Líquido'] = dados['Valor Total'] - dados[COLUNAS_IMPOSTOS].sum(axis=1)
-    
-#     return dados
-
-# def _processar_grupos_especiais(dados, grupos_especiais):
-#     """Processa grupos especiais (10+21) conforme mapeamento"""
-#     dados['Grupo'] = dados['Material'].astype(str).str[:2]
-#     dados['Código Restante'] = dados['Material'].astype(str).str[2:]
-#     dados['Chave'] = dados['N° da Nota'].astype(str) + '_' + dados['Código Restante']
-    
-#     for grupo_principal, grupo_secundario in grupos_especiais.items():
-#         grupo_principal = str(grupo_principal)
-#         grupo_secundario = str(grupo_secundario)
-        
-#         if grupo_principal in dados['Grupo'].values and grupo_secundario in dados['Grupo'].values:
-#             grupo_p = dados[dados['Grupo'] == grupo_principal].copy()
-#             grupo_s = dados[dados['Grupo'] == grupo_secundario].copy()
-            
-#             soma_s = grupo_s.groupby('Chave')['Valor Total Líquido'].sum().reset_index(name=f'Soma_{grupo_secundario}')
-#             grupo_p = grupo_p.merge(soma_s, on='Chave', how='left')
-#             grupo_p['Valor Total Líquido'] += grupo_p[f'Soma_{grupo_secundario}'].fillna(0)
-            
-#             dados = pd.concat([
-#                 grupo_p.drop(columns=[f'Soma_{grupo_secundario}']),
-#                 dados[~dados['Chave'].isin(grupo_s['Chave']) & 
-#                 ~dados['Chave'].isin(grupo_p['Chave'])]
-#             ], ignore_index=True)
-    
-#     return dados
-
-# def _aplicar_filtros_finais(dados, codigos_ref, centros_selecionados):
-#     """Aplica filtros finais por código e centro"""
-#     filtro_centros = dados['Centro'].astype(str).isin([str(c) for c in centros_selecionados])
-#     filtro_material = dados['Material'].astype(str).isin([str(c) for c in codigos_ref])
-#     return dados[filtro_centros & filtro_material]
-
-# def _consolidar_resultados(dados):
-#     """Consolida resultados por material"""
-#     consolidado = dados.groupby(['Material', 'Descrição do item']).agg(
-#         Valor_Total=('Valor Total Líquido', 'sum'),
-#         Quantidade_Total=('Quantidade', 'sum')
-#     ).reset_index()
-    
-#     consolidado['Preço Unitário sem Imposto'] = (
-#         consolidado['Valor_Total'] / consolidado['Quantidade_Total']
-#     )
-    
-#     return consolidado.rename(columns={
-#         'Valor_Total': 'Valor Total Líquido',
-#         'Quantidade_Total': 'Quantidade'
-#     }).sort_values('Valor Total Líquido', ascending=False)
-
-# def _adicionar_data(resultado, dados_originais):
-#     """Adiciona coluna de data com fallback inteligente"""
-#     if 'Dt Lanct' in dados_originais.columns:
-#         try:
-#             resultado['Data'] = pd.to_datetime(
-#                 dados_originais['Dt Lanct'],
-#                 dayfirst=True,
-#                 errors='coerce'
-#             ).dt.strftime('%d/%m/%Y')
-#         except:
-#             resultado['Data'] = datetime.now().strftime('%d/%m/%Y')
-#     else:
-#         resultado['Data'] = datetime.now().strftime('%d/%m/%Y')
-    
-#     return resultado
 
 import pandas as pd
 import numpy as np
@@ -346,9 +8,9 @@ from pathlib import Path
 # --- Constantes do Projeto ---
 COLUNAS_OBRIGATORIAS = ['Material', 'Centro', 'Quantidade', 'Preço unitário']
 COLUNAS_IMPOSTOS = ['Valor do PIS', 'Valor da COFINS', 'Valor ICMS']
-GRUPOS_ESPECIAIS = {'10': '21'} # Mapeamento Grupo Principal: Grupo Secundário para soma de Valor Líquido
-CAMBIO = -0.02 # Valor fixo para o cálculo de câmbio
-# Configurações para colunas comparativas (Louças) - 'Planilha' deve ser o nome da aba no Excel de referência
+GRUPOS_ESPECIAIS = {'10': '21'} 
+CAMBIO = -0.02 
+
 COLUNAS_COMPARATIVAS = {
     'custo_medio_anterior': {
         'coluna_busca': 'Material',
@@ -378,7 +40,7 @@ def _validar_e_preparar_dados(df: pd.DataFrame, colunas_obrigatorias: list) -> p
         if col not in df.columns:
             raise ValueError(f"Coluna obrigatória ausente: {col}")
     
-    df_copy = df.copy() # Trabalha em uma cópia para evitar SettingWithCopyWarning
+    df_copy = df.copy() #
     df_copy['Material'] = df_copy['Material'].astype(str).str.strip()
     df_copy['Material'] = df_copy['Material'].str.replace(r'\D+', '', regex=True).str.lstrip('0')
     df_copy = df_copy[df_copy['Material'] != ''] # Remove linhas com material vazio após limpeza
@@ -457,24 +119,22 @@ def _processar_grupos_especiais(df: pd.DataFrame, grupos_especiais_map: dict) ->
     
     if 'N° da Nota' not in df_copy.columns:
         st.warning("Coluna 'N° da Nota' ausente. O processamento de grupos especiais pode ser impreciso.")
-        df_copy['Chave'] = df_copy['Material'] # Fallback para 'Chave' se 'N° da Nota' não estiver presente
+        df_copy['Chave'] = df_copy['Material'] 
     else:
         # Cria uma chave única por nota e material para identificar itens relacionados
         df_copy['Chave'] = df_copy['N° da Nota'].astype(str) + '_' + df_copy['Material'].astype(str).str[2:]
 
     df_copy['Grupo'] = df_copy['Material'].astype(str).str[:2]
     
-    # DataFrame para armazenar as linhas já processadas ou que não precisam de soma
+ 
     processed_df_parts = []
-    
-    # Conjunto para rastrear chaves já manipuladas para evitar duplicação
+
     handled_claves = set()
 
     for grupo_principal, grupo_secundario in grupos_especiais_map.items():
         grupo_principal_str = str(grupo_principal)
         grupo_secundario_str = str(grupo_secundario)
-        
-        # Filtra as linhas que pertencem ao grupo principal ou secundário e ainda não foram manipuladas
+
         relevant_rows = df_copy[
             (df_copy['Grupo'] == grupo_principal_str) | 
             (df_copy['Grupo'] == grupo_secundario_str)
@@ -482,29 +142,28 @@ def _processar_grupos_especiais(df: pd.DataFrame, grupos_especiais_map: dict) ->
 
         for chave in relevant_rows['Chave'].unique():
             if chave in handled_claves:
-                continue # Já manipulamos essa chave em uma iteração anterior
+                continue 
 
             subset_chave = relevant_rows[relevant_rows['Chave'] == chave].copy()
-            
-            # Verifica se ambos os grupos estão presentes nesta chave específica
+
             is_principal_in_subset = grupo_principal_str in subset_chave['Grupo'].values
             is_secundario_in_subset = grupo_secundario_str in subset_chave['Grupo'].values
 
             if is_principal_in_subset and is_secundario_in_subset:
-                # Soma o valor líquido do grupo secundário
+
                 soma_secundaria = subset_chave[subset_chave['Grupo'] == grupo_secundario_str]['Valor Total Líquido'].sum()
                 
-                # Adiciona essa soma ao valor líquido das linhas do grupo principal
+
                 grupo_p_rows = subset_chave[subset_chave['Grupo'] == grupo_principal_str].copy()
                 if not grupo_p_rows.empty:
                     grupo_p_rows['Valor Total Líquido'] += soma_secundaria
                     processed_df_parts.append(grupo_p_rows)
                 
-                handled_claves.add(chave) # Marca essa chave como manipulada
-            elif is_principal_in_subset: # Apenas o grupo principal está presente, adiciona como está
+                handled_claves.add(chave) 
+            elif is_principal_in_subset: 
                 processed_df_parts.append(subset_chave[subset_chave['Grupo'] == grupo_principal_str].copy())
                 handled_claves.add(chave)
-            elif is_secundario_in_subset: # Apenas o grupo secundário está presente, adiciona como está
+            elif is_secundario_in_subset: 
                 processed_df_parts.append(subset_chave[subset_chave['Grupo'] == grupo_secundario_str].copy())
                 handled_claves.add(chave)
     
@@ -514,8 +173,6 @@ def _processar_grupos_especiais(df: pd.DataFrame, grupos_especiais_map: dict) ->
     else:
         processed_special_groups = pd.DataFrame(columns=df_copy.columns) # Retorna vazio se nada foi processado
 
-    # Adiciona as linhas que não foram parte de nenhum grupo especial manipulado
-    # Filtra o df_copy original para incluir apenas as chaves que NÃO foram manipuladas
     remaining_df = df_copy[~df_copy['Chave'].isin(handled_claves)].copy()
     
     # Concatena os grupos especiais processados com as linhas restantes
@@ -586,10 +243,7 @@ def _adicionar_data(df: pd.DataFrame, df_original: pd.DataFrame) -> pd.DataFrame
     df_copy = df.copy()
     if 'Dt Lanct' in df_original.columns:
         try:
-            # Pega a primeira data de lançamento do DF original, caso existam várias para o mesmo material
-            # ou simplesmente a data mais comum, ou a primeira data encontrada.
-            # Se for para usar a data de lançamento POR MATERIAL, precisaria de um merge ou agg antes.
-            # Por simplicidade, vou pegar a primeira data válida encontrada no original ou usar a atual.
+
             primeira_data_lanct = pd.to_datetime(df_original['Dt Lanct'], dayfirst=True, errors='coerce').dropna().min()
             if pd.notna(primeira_data_lanct):
                 df_copy['Data'] = primeira_data_lanct.strftime('%d/%m/%Y')
@@ -716,19 +370,17 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
 
     # Se o indexador for 'Prêmio', aplica-o diretamente ao preço anterior ajustado pelo câmbio
     if indexador_nome == 'Prêmio':
-        # Aqui, estamos assumindo que "Prêmio" como indexador significa aplicar o premio_fixo diretamente.
-        # Se ele deve ser uma variação percentual do prêmio, o tratamento precisa ser diferente.
-        # Mantendo a lógica anterior que parecia somar um valor fixo.
+ 
         return preco_medio_real + premio_fixo 
     
-    # Obtém a variação do indexador (ex: Variação Dólar (%), Variação Euro (%))
+ 
     idx_col_name = f"Variação {indexador_nome} (%)"
     idx_value = linha_indicadores_atual.get(idx_col_name) # Já é a variação percentual
     idx = idx_value / 100 if pd.notna(idx_value) else 0.0
 
-    # Se não houver Matéria-Prima principal, aplica o indexador ao preço anterior
+    
     if pd.isna(mp) or mp == "":
-        return preco_medio_real * (1 + idx) # Aplica a variação do indexador ao preço médio real anterior
+        return preco_medio_real * (1 + idx)
     else:
         mp_atual = calcular_mp_metais(mp, linha_indicadores_atual, premio_metal_input)
         mp_anterior = calcular_mp_metais(mp, linha_indicadores_anterior, premio_metal_input)
@@ -738,7 +390,7 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
         pct_mercado = row['% Mercado'] if pd.notna(row['% Mercado']) else 1.0 # Default para 1.0 (100%)
         mdo = row['MO'] if pd.notna(row['MO']) else 0.0
 
-        tbf_estimada = linha_indicadores_atual.get('TBF Estimada', 0.0) # TBF Estimada do mês atual
+        tbf_estimada = linha_indicadores_atual.get('TBF Estimada', 0.0)
         taxa_financeira_valor = calcular_taxa_financeira_itens(row, mp_anterior, perda_fusao_valor, mdo, tbf_estimada)
 
         return (mp_atual + frete + taxa_financeira_valor + mdo + perda_fusao_valor) * pct_mercado
@@ -810,7 +462,7 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
         resultado_df.loc[~mask, 'Referência de Mercado'] = 0.0
 
         # Cálculo do Saving e Saving %
-        # O saving para louças é a diferença entre a Referência de Mercado e o Preço Unitário atual
+    
         resultado_df['Saving'] = (resultado_df['Referência de Mercado'] - resultado_df['Preço unitário sem imposto']) * resultado_df['Quantidade']
         resultado_df['Saving%'] = np.where(
             resultado_df['Valor Total Líquido'] != 0,
@@ -824,7 +476,7 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
 
     except Exception as e:
         st.error(f"Erro detalhado ao processar dados comparativos para louças: {str(e)}")
-        # Import traceback for debugging in dev, remove in prod
+        
         import traceback
         st.error(traceback.format_exc()) 
         # Retorna o DataFrame original com colunas de saving como NaN/0 em caso de erro
