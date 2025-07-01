@@ -9,7 +9,6 @@ from pathlib import Path
 COLUNAS_OBRIGATORIAS = ['Material', 'Centro', 'Quantidade', 'Preço unitário']
 COLUNAS_IMPOSTOS = ['Valor do PIS', 'Valor da COFINS', 'Valor ICMS']
 GRUPOS_ESPECIAIS = {'10': '21'} 
-CAMBIO = -0.02 
 
 COLUNAS_COMPARATIVAS = {
     'custo_medio_anterior': {
@@ -338,7 +337,7 @@ def calcular_taxa_financeira_itens(row: pd.Series, mp_anterior: float, perda_fus
     taxa_composta = calcular_juros_compostos_itens(dias, tbf_estimada)
     return (mp_anterior + perda_fusao + mdo_valor) * taxa_composta
 
-def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Series, linha_indicadores_anterior: pd.Series, inputs_fixos: pd.DataFrame) -> float:
+def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Series, linha_indicadores_anterior: pd.Series, inputs_fixos: pd.DataFrame, codigos_ref: pd.DataFrame) -> float:
     """
     Calcula a referência de mercado para um item específico.
     
@@ -358,7 +357,7 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
     # Extrai valores dos inputs fixos de forma segura
     try:
         pct_frete_aquisicao = inputs_fixos.loc[inputs_fixos['Nome do Parâmetro'] == '% Frete de Aquisição', 'Valor'].iloc[0] / 100
-        pct_perda_fusao = inputs_fixos.loc[inputs_fixos['Nome do Parâmetro'] == '% Perda de Fusão', 'Valor'].iloc[0] / 100
+        pct_perda_fusao = inputs_fixos.loc[inputs_fixos['Nome do Parâmetro'] == '% Perda de Fusão', 'Valor'].ilocF[0] / 100
         premio_fixo = inputs_fixos.loc[inputs_fixos['Nome do Parâmetro'] == 'Prêmio', 'Valor'].iloc[0] # Prêmio direto, se aplicável
         premio_metal_input = inputs_fixos.loc[inputs_fixos['Nome do Parâmetro'] == 'Prêmio Metal', 'Valor'].iloc[0] # Prêmio para cálculo de metal
     except IndexError:
@@ -396,7 +395,9 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
         return (mp_atual + frete + taxa_financeira_valor + mdo + perda_fusao_valor) * pct_mercado
 
 
-def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_path: Path, inflacao_taxa: float) -> pd.DataFrame:
+# Em processamento_de_dados.py
+
+def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_path: Path, df_indicadores: pd.DataFrame) -> pd.DataFrame:
     """
     Adiciona colunas comparativas ('Custo Médio - Ano Anterior', 'Referência de Mercado',
     'Saving', 'Saving%') para o processamento de louças.
@@ -404,7 +405,7 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
     Args:
         resultado_df (pd.DataFrame): DataFrame consolidado das louças.
         ref_file_path (Path): Caminho para o arquivo Excel de referência histórica.
-        inflacao_taxa (float): Taxa de inflação (em decimal) do Inputs Manuais.
+        df_indicadores (pd.DataFrame): DataFrame com indicadores econômicos e variações (incluindo IPC China e Variação Dólar).
         
     Returns:
         pd.DataFrame: DataFrame com as colunas comparativas adicionadas.
@@ -423,28 +424,55 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
         return resultado_df
 
     try:
+        # === INÍCIO DO BLOCO DE OBTENÇÃO DE INDICADORES ===
+        # Garante que as variáveis de variação estejam definidas antes de serem usadas.
+        if df_indicadores.empty:
+            st.warning("DataFrame de indicadores econômicos vazio. Variações de IPC China e Dólar serão 0.")
+            ipc_china_variacao = 0.0
+            dolar_variacao = 0.0
+        else:
+            # df_indicadores.iloc[0] refere-se à primeira linha, que deve conter as variações
+            # get() é seguro para colunas que podem faltar, retornando um valor padrão
+            ipc_china_variacao = df_indicadores.iloc[0].get('Variação IPC China (%)', 0.0) / 100
+            dolar_variacao = df_indicadores.iloc[0].get('Variação Dólar Médio (%)', 0.0) / 100
+
+            # Tratar caso de NaN ou None para as variações após a divisão por 100
+            if pd.isna(ipc_china_variacao):
+                ipc_china_variacao = 0.0
+                st.warning("Variação IPC China não disponível. Usando 0% para o cálculo.")
+            if pd.isna(dolar_variacao):
+                dolar_variacao = 0.0
+                st.warning("Variação Dólar Médio não disponível. Usando 0% para o cálculo.")
+        # === FIM DO BLOCO DE OBTENÇÃO DE INDICADORES ===
+
         xls = pd.ExcelFile(ref_file_path)
-        aba_ref = COLUNAS_COMPARATIVAS['custo_medio_anterior']['nome_aba'] # 'Planilha'
+        aba_ref_esperada = COLUNAS_COMPARATIVAS['custo_medio_anterior']['nome_aba']
 
-        if aba_ref not in xls.sheet_names:
-            if xls.sheet_names:
-                aba_ref = xls.sheet_names[0]
-                st.warning(f"A aba '{COLUNAS_COMPARATIVAS['custo_medio_anterior']['nome_aba']}' não foi encontrada no arquivo '{ref_file_path.name}'. Usando a primeira aba disponível: '{aba_ref}'.")
-            else:
-                st.error(f"Nenhuma aba encontrada no arquivo '{ref_file_path.name}'.")
-                return resultado_df
+        aba_a_usar = None # Inicializa aba_a_usar
+        if aba_ref_esperada in xls.sheet_names:
+            aba_a_usar = aba_ref_esperada
+        elif xls.sheet_names: # Se a aba esperada não existe, tenta a primeira disponível
+            aba_a_usar = xls.sheet_names[0]
+            st.warning(f"A aba '{aba_ref_esperada}' não foi encontrada no arquivo '{ref_file_path.name}'. Usando a primeira aba disponível: '{aba_a_usar}'.")
+        else: # Se não há nenhuma aba
+            st.error(f"Nenhuma aba encontrada no arquivo '{ref_file_path.name}'.")
+            # Retorna o DataFrame original com colunas de saving como NaN/0
+            resultado_df['Custo Médio - Ano Anterior'] = 0.0
+            resultado_df['Referência de Mercado'] = 0.0
+            resultado_df['Saving'] = 0.0
+            resultado_df['Saving%'] = 0.0
+            return resultado_df
 
-
-        dados_ref = pd.read_excel(ref_file_path, sheet_name=aba_ref)
+        dados_ref = pd.read_excel(ref_file_path, sheet_name=aba_a_usar)
         col_busca = COLUNAS_COMPARATIVAS['custo_medio_anterior']['coluna_busca'] # 'Material'
-        col_retorno = COLUNAS_COMPARATIVAS['custo_medio_anterior']['coluna_retorno'] # 'Preço Médio'
+        col_retorno = COLUNAS_COMPARATIVAS['custo_medio_anterior']['coluna_retorno'] 
 
         if col_busca not in dados_ref.columns or col_retorno not in dados_ref.columns:
-            raise ValueError(f"Colunas '{col_busca}' ou '{col_retorno}' não encontradas na aba '{aba_ref}' do arquivo de referência.")
+            raise ValueError(f"Colunas '{col_busca}' ou '{col_retorno}' não encontradas na aba '{aba_a_usar}' do arquivo de referência.")
 
         # Limpeza e padronização da coluna 'Material' para mesclagem
-        dados_ref['Material'] = dados_ref['Material'].astype(str).str.replace(r'\D+', '', regex=True).str.lstrip('0').str[:8]
-        resultado_df['Material_Comparacao'] = resultado_df['Material'].astype(str).str.replace(r'\D+', '', regex=True).str.lstrip('0').str[-8:]
+        dados_ref['Material'] = dados_ref['Material'].astype(str).str.replace(r'\D+', '', regex=True).str.lstrip('0').str[-11:]
+        resultado_df['Material_Comparacao'] = resultado_df['Material'].astype(str).str.replace(r'\D+', '', regex=True).str.lstrip('0').str[-11:]
 
         # Garante que não há NaNs em 'Material' após a limpeza, o que impediria o merge/map
         dados_ref = dados_ref.dropna(subset=['Material'])
@@ -454,15 +482,14 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
         mapa_custos = dados_ref.set_index('Material')[col_retorno].dropna().to_dict()
         resultado_df['Custo Médio - Ano Anterior'] = resultado_df['Material_Comparacao'].map(mapa_custos).fillna(0.0)
 
-        # Cálculo da Referência de Mercado para Louças (Custo Médio Anterior + Inflação + Câmbio)
+        # Cálculo da Referência de Mercado para Louças (Custo Médio Anterior + Variação IPC China + Variação Dólar)
         mask = resultado_df['Quantidade'] > 0
         resultado_df.loc[mask, 'Referência de Mercado'] = (
-            resultado_df.loc[mask, 'Custo Médio - Ano Anterior'] * (1 + inflacao_taxa) * (1 + CAMBIO)
+            resultado_df.loc[mask, 'Custo Médio - Ano Anterior'] * (1 + ipc_china_variacao) * (1 + dolar_variacao)
         )
         resultado_df.loc[~mask, 'Referência de Mercado'] = 0.0
 
         # Cálculo do Saving e Saving %
-    
         resultado_df['Saving'] = (resultado_df['Referência de Mercado'] - resultado_df['Preço unitário sem imposto']) * resultado_df['Quantidade']
         resultado_df['Saving%'] = np.where(
             resultado_df['Valor Total Líquido'] != 0,
@@ -485,7 +512,6 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
         resultado_df['Saving'] = 0.0
         resultado_df['Saving%'] = 0.0
         return resultado_df
-
 
 # --- Funções Principais de Processamento ---
 
@@ -511,7 +537,7 @@ def _processar_dados_base(dados_df: pd.DataFrame, codigos_ref: list, centros_sel
 
 
 def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_selecionados: list, 
-                    df_indicadores: pd.DataFrame, inputs_fixos: pd.DataFrame, inputs_itens: pd.DataFrame) -> pd.DataFrame:
+                    df_indicadores: pd.DataFrame, inputs_fixos: pd.DataFrame) -> pd.DataFrame:
     """
     Processa os dados para o cálculo do Saving de Itens.
     
@@ -538,10 +564,10 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
         agrupado['Preço Médio Real'] = np.where(agrupado['Quantidade'] > 0, agrupado['Valor_Liquido'] / agrupado['Quantidade'], 0.0)
 
         # Merge com inputs específicos de itens
-        agrupado['Código'] = agrupado['Material'].astype(str) # Renomeia para 'Código' para merge com inputs_itens
-        inputs_itens['Código'] = inputs_itens['Código'].astype(str)
-        agrupado = agrupado.merge(inputs_itens[['Código', 'Indexador', 'Principais MP', '% Mercado', 'MO', 'Número de dias']],
-                                   on='Código', how='left')
+        # agrupado['Código'] = agrupado['Material'].astype(str) # Renomeia para 'Código' para merge com inputs_itens
+        # inputs_itens['Código'] = inputs_itens['Código'].astype(str)
+        # agrupado = agrupado.merge(inputs_itens[['Código','% Mercado','Número de dias']],
+        #                            on='Código', how='left')
 
         # Obtém as linhas de indicadores atual e anterior para cálculo da referência
         mes_atual_sigla = df_indicadores['Mês'].iloc[0].lower()
@@ -564,8 +590,9 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
             linha_indicadores_anterior = linha_indicadores_anterior_df.iloc[0]
 
         # Calcula a Referência de Mercado para cada item
+        print(agrupado.columns.tolist())
         agrupado['Referência de Mercado'] = agrupado.apply(
-            lambda row: calcular_ref_mercado_itens(row, linha_indicadores_atual, linha_indicadores_anterior, inputs_fixos), axis=1
+            lambda row: calcular_ref_mercado_itens(row, linha_indicadores_atual, linha_indicadores_anterior, inputs_fixos, codigos_ref), axis=1
         )
 
         # Cálculos finais de Saving
@@ -594,7 +621,7 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
         return pd.DataFrame()
 
 
-def processar_loucas(df_original: pd.DataFrame, codigos_ref: list, centros_selecionados: list, ref_file: Path) -> pd.DataFrame:
+def processar_loucas(df_original: pd.DataFrame, codigos_ref: list, centros_selecionados: list, ref_file: Path, df_indicadores: pd.DataFrame) -> pd.DataFrame:
     """
     Processa os dados para o cálculo do Saving de Louças.
     
@@ -621,7 +648,7 @@ def processar_loucas(df_original: pd.DataFrame, codigos_ref: list, centros_selec
         inflacao_taxa = st.session_state.get('INFLACAO', 0.0) 
 
         # Adiciona colunas comparativas específicas para louças
-        resultado_final = _adicionar_colunas_comparativas_loucas(resultado_consolidado, ref_file, inflacao_taxa)
+        resultado_final = _adicionar_colunas_comparativas_loucas(resultado_consolidado, ref_file, df_indicadores)
         
         final_cols = ['Material', 'Descrição do item', 'Quantidade', 'Valor Total Líquido', 
                       'Preço unitário sem imposto', 'Custo Médio - Ano Anterior', 'Referência de Mercado', 

@@ -188,18 +188,18 @@ if main_file:
 
         try:
             #
-            inputs_fixos, inputs_itens, inflacao_taxa = carregar_inputs_manuais(ano_input)
-            st.session_state['INFLACAO'] = inflacao_taxa #
+            inputs_fixos, inputs_itens = carregar_inputs_manuais(ano_input)
 
             if modo == 'itens':
                 codigos_ref_file_path = carregar_referencia_por_modo(modo) 
                 codigos_ref = carregar_codigos_ref(codigos_ref_file_path)
+                print(codigos_ref)
                 
                 ref_file_for_loucas = None 
             elif modo == 'louças':
                 
                 ano_anterior_compras = ano_input - 1
-                compras_folder_path = Path("C:/NEO/D003/Compras")
+                compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
                 ref_file_for_loucas = compras_folder_path / f"Compras_{ano_anterior_compras}.xlsx"
                 
                 #
@@ -224,10 +224,9 @@ if main_file:
 
             # Processamento de acordo com o modo selecionado
             if modo == 'itens':
-                resultado = processar_itens(dados, codigos_ref, centros_sel, df_indicadores_coletados, inputs_fixos, inputs_itens)
+                resultado = processar_itens(dados, codigos_ref, centros_sel, df_indicadores_coletados, inputs_fixos)
             else: 
-                resultado = processar_loucas(dados, codigos_ref, centros_sel, ref_file=ref_file_for_loucas)
-
+                resultado = processar_loucas(dados, codigos_ref, centros_sel, ref_file=ref_file_for_loucas, df_indicadores=df_indicadores_coletados)
             st.session_state.resultado = resultado
 
             if not resultado.empty:

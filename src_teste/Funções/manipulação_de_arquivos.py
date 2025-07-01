@@ -1,4 +1,3 @@
-
 import pandas as pd
 import streamlit as st
 from pathlib import Path
@@ -76,7 +75,7 @@ def carregar_inputs_manuais(ano: int):
 
     try:
         xls = pd.ExcelFile(file_path)
-        
+        inputs_fixos = None
         # Carregar Inputs Itens da aba "Itens"
         if "Itens" in xls.sheet_names:
             inputs_itens = pd.read_excel(xls, sheet_name="Itens")
@@ -86,31 +85,11 @@ def carregar_inputs_manuais(ano: int):
             st.warning(f"Aba 'Itens' não encontrada em {file_name}. Retornando DataFrame vazio para inputs de itens.")
             inputs_itens = pd.DataFrame()
 
-        # Carregar Taxa Financeira (Inflation) da aba "% Taxa Financeira"
-        inflacao = 0.0
-        if "% Taxa Financeira" in xls.sheet_names:
-            df_taxa = pd.read_excel(xls, sheet_name="% Taxa Financeira", header=None)
-            #
-            inflacao = df_taxa.iloc[1, 2]
-            if pd.isna(inflacao):
-                st.warning("Valor de inflação não encontrado na célula C2 da aba '% Taxa Financeira'. Usando 0.0.")
-                inflacao = 0.0
-            if inflacao > 1: 
-                inflacao = inflacao / 100
-        else:
-            st.warning(f"Aba '% Taxa Financeira' não encontrada em {file_name}. Usando inflação de 0.0.")
-            inflacao = 0.0
-
-
-        inputs_fixos_data = {
-            'Nome do Parâmetro': ['% Frete de Aquisição', '% Perda de Fusão', 'Prêmio', 'Prêmio Metal'],
-            'Valor': [0.05, 0.03, 10.0, 5.0] # Valores de exemplo, ajuste conforme necessário
-        }
-        inputs_fixos = pd.DataFrame(inputs_fixos_data)
-        st.warning("Aba 'Inputs Fixos' não foi fornecida nas planilhas de exemplo. Usando valores de exemplo para inputs fixos. POR FAVOR, VERIFIQUE E AJUSTE ESSES VALORES NO CÓDIGO OU FORNEÇA A PLANILHA CORRETA.")
+        if "Fixos" in xls.sheet_names:
+            inputs_fixos = pd.read_excel(xls, sheet_name='Fixos')
 
         st.success(f"✅ Inputs manuais carregados com sucesso de: {file_name}")
-        return inputs_fixos, inputs_itens, float(inflacao)
+        return inputs_fixos, inputs_itens
 
     except FileNotFoundError:
         st.error(f"Erro: O arquivo de inputs manuais '{file_path.name}' não foi encontrado na pasta '{base_path}'.")
@@ -135,6 +114,8 @@ def carregar_referencia_por_modo(modo: str):
         return None
     
     file_path = base_path / file_name
+
+    itens_ref = pd.read_excel(file_path)
     
     if not file_path.exists():
         st.error(f"Arquivo de referência para '{modo}' não encontrado: {file_path}")

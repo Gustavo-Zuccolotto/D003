@@ -350,7 +350,6 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
         return pd.DataFrame()
 
     # 2. Determinar mês/ano anterior
-    # Get numeric month from full name
     mes_num_atual_idx = meses_ordem.index(mes_input_nome) 
 
     if mes_num_atual_idx > 0:
