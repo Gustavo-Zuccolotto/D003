@@ -191,13 +191,25 @@ if main_file:
             inputs_fixos, inputs_itens = carregar_inputs_manuais(ano_input)
 
             if modo == 'itens':
-                codigos_ref_file_path = carregar_referencia_por_modo(modo) 
-                codigos_ref = carregar_codigos_ref(codigos_ref_file_path)
-                print(codigos_ref)
-                
-                ref_file_for_loucas = None 
+                codigos_ref_file_path = carregar_referencia_por_modo(modo)
+                codigos_ref, teste = carregar_codigos_ref(codigos_ref_file_path)
+    
+                if codigos_ref:
+                    print(f"A lista com {len(codigos_ref)} códigos está pronta para ser usada!")
+
+                ano_anterior_compras = ano_input - 1
+                compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
+                ref_file_for_itens = compras_folder_path / f"Compras_{ano_anterior_compras}.xlsx"
+                xls = pd.ExcelFile(ref_file_for_itens)
+                compras_itens = pd.read_excel(xls)
+                if not ref_file_for_itens.exists():
+                    st.error(f"Arquivo de compras do ano anterior não encontrado para itens: {ref_file_for_itens}. Certifique-se de que o arquivo existe na pasta 'Compras'.")
+                    st.stop()
+            
+
             elif modo == 'louças':
                 
+                ref_file_for_loucas = None 
                 ano_anterior_compras = ano_input - 1
                 compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
                 ref_file_for_loucas = compras_folder_path / f"Compras_{ano_anterior_compras}.xlsx"
@@ -209,7 +221,7 @@ if main_file:
                 
                 
                 codigos_ref_file_path = carregar_referencia_por_modo(modo)
-                codigos_ref = carregar_codigos_ref(codigos_ref_file_path) 
+                codigos_ref, _ = carregar_codigos_ref(codigos_ref_file_path)
 
             if not codigos_ref:
                 st.warning("Não foi possível carregar os códigos de referência. Certifique-se de que o arquivo existe e está no formato correto.")
@@ -224,7 +236,7 @@ if main_file:
 
             # Processamento de acordo com o modo selecionado
             if modo == 'itens':
-                resultado = processar_itens(dados, codigos_ref, centros_sel, df_indicadores_coletados, inputs_fixos)
+                resultado = processar_itens(dados, codigos_ref, centros_sel, df_indicadores_coletados, inputs_fixos, teste, inputs_itens, mes_input, compras_itens)
             else: 
                 resultado = processar_loucas(dados, codigos_ref, centros_sel, ref_file=ref_file_for_loucas, df_indicadores=df_indicadores_coletados)
             st.session_state.resultado = resultado
@@ -238,8 +250,9 @@ if main_file:
 
                 st.write("### Resultados Consolidados por Material")
                 resultado_formatado = formatar_dataframe(resultado)
+                resultado_sem_duplicatas = resultado_formatado.loc[:, ~resultado_formatado.columns.duplicated()]
                 st.dataframe(
-                    resultado_formatado,
+                    resultado_sem_duplicatas,
                     height=500,
                     use_container_width=True,
                     hide_index=True

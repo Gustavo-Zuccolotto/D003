@@ -51,10 +51,9 @@ def carregar_codigos_ref(file_path):
         )
         codigos = codigos[(codigos != '') & (codigos != 'nan')] # Remove vazios e NaNs
         codigos_validos = codigos[codigos.str.isdigit()].astype(int).unique()
-        
         st.success(f"✅ {len(codigos_validos)} códigos válidos carregados do arquivo de referência: {Path(file_path).name}")
         # Amostra de códigos removida daqui
-        return codigos_validos.tolist()
+        return codigos_validos.tolist(), df
     except Exception as e:
         st.error(f"Erro ao processar códigos de referência: {str(e)}")
         return []
@@ -65,8 +64,8 @@ def carregar_inputs_manuais(ano: int):
     Retorna os DataFrames para inputs fixos, inputs de itens e a taxa de inflação.
     Ajustado para a estrutura das planilhas fornecidas (`Inputs_Manuais_{ano}.xlsx`).
     """
-    base_path = Path("C:/NEO/D003/src_teste/Inputs_Manuais") # Ajuste este caminho conforme necessário
-    file_name = f"Inputs_Manuais_{ano}.xlsx" # Assume que o nome do arquivo segue este padrão
+    base_path = Path("C:/NEO/D003/src_teste/Inputs_Manuais")
+    file_name = f"Inputs_Manuais_{ano}.xlsx" 
     file_path = base_path / file_name
 
     if not file_path.exists():
@@ -114,8 +113,6 @@ def carregar_referencia_por_modo(modo: str):
         return None
     
     file_path = base_path / file_name
-
-    itens_ref = pd.read_excel(file_path)
     
     if not file_path.exists():
         st.error(f"Arquivo de referência para '{modo}' não encontrado: {file_path}")
