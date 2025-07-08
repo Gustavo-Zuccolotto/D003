@@ -370,16 +370,15 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
     idx_value = linha_indicadores_atual.get(idx_col_name) # Já é a variação percentual
     idx = idx_value / 100 if pd.notna(idx_value) else 0.0
 
-    
+# -------------------- TESTE --------------------#
+    if str(codigos).strip().startswith('10001040000'): # Use uma comparação mais flexível
+        print(f"Valor da variável 'codigos': '{codigos}' | Tipo: {type(codigos)}") # <-- VERIFIQUE O TIPO
+        print(f"O valor de preço anterior é {preco_medio_real}")
+        print(f"O valor de mp é {mp}")
+        print(f"O nome da coluna do indexador é '{idx_col_name}'")
+        print(f"O valor do indexador é {idx_value}")
+# -------------------- FIM DO TESTE --------------------#
     if pd.isna(mp) or mp == "":
-        if codigos == 10001040000:
-            print(f"O valor de mp é {mp_atual}")
-            print(f"O valor de mp anterior é {mp_anterior}")
-            print(f"O valor do frete é {frete}")
-            print(f"O valor do pct_mercado é {pct_mercado}")
-            print(f"O valor da taxa financeira é {taxa_financeira_valor}")
-            print(f"O valor da mdo é {mdo}")
-            print(f"O valor da perda de fusão é {perda_fusao_valor}")
         return preco_medio_real * (1 + idx)
     else:
         mp_atual = calcular_mp_metais(mp, linha_indicadores_atual, premio_metal_input)
@@ -568,13 +567,12 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
         )
         # agrupado = agrupado.rename(columns={"Material": "Código"})
         agrupado['Preço Médio Atual'] = np.where(agrupado['Quantidade'] > 0, agrupado['Valor_Liquido'] / agrupado['Quantidade'], 0.0)
-
+        
         # Merge com inputs específicos de itens
-        agrupado['Código'] = agrupado['Material'].astype(str) # Renomeia para 'Código' para merge com inputs_itens
+        agrupado = agrupado.rename(columns={'Material': 'Código'}).astype(str) # Renomeia para 'Código' para merge com inputs_itens
         inputs_itens['Código'] = inputs_itens['Código'].astype(str)
         agrupado = agrupado.merge(inputs_itens[['Código','% Mercado','Número de dias']],
                                    on='Código', how='left')
-
         # Obtém as linhas de indicadores atual e anterior para cálculo da referência
         mes_atual_sigla = df_indicadores['Mês'].iloc[0].lower()
         ano_atual_indicador = df_indicadores['Ano'].iloc[0]
@@ -597,16 +595,25 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
 
         # Calcula a Referência de Mercado para cada item
         compras_itens['Código'] = compras_itens['Código'].astype(str)
+        compras_itens['Código'] = compras_itens['Código'].str.strip().str.lower()
+        agrupado['Código'] = agrupado['Código'].str.strip().str.lower()
+
+        agrupado['Código'] = agrupado['Código'].str.replace(r'\.0$', '', regex=True)
+        compras_itens['Código'] = compras_itens['Código'].str.replace(r'\.0$', '', regex=True)
+
         teste = teste.rename(columns={"itensref": "Código"})
+
         agrupado = agrupado.merge(compras_itens[['Código', 'Preço Compras']], on="Código", how="left")
         agrupado = agrupado.merge(teste[['Código', 'indexador','principaismp']], on="Código", how="left")
-        print(agrupado.head())
+        
         agrupado['Referência de Mercado'] = agrupado.apply(
             lambda row: calcular_ref_mercado_itens(row, linha_indicadores_atual, linha_indicadores_anterior, inputs_fixos, inputs_itens, mes_input, compras_itens), axis=1
         )
-
+        agrupado['Quantidade'] = pd.to_numeric(agrupado['Quantidade'], errors='coerce')
+        agrupado['Valor_Liquido'] = pd.to_numeric(agrupado['Valor_Liquido'], errors='coerce')
+        print(agrupado.info())
         # Cálculos finais de Saving
-        agrupado['Saving'] = agrupado['Valor_Líquido'] - (agrupado['Quantidade'] * agrupado['Referência de Mercado'])
+        agrupado['Saving'] = agrupado['Valor_Liquido'] - (agrupado['Quantidade'] * agrupado['Referência de Mercado'])
         agrupado['Saving %'] = np.where(agrupado['Valor_Liquido'] != 0, agrupado['Saving'] / agrupado['Valor_Liquido'] * 100, 0.0)
 
         # Prepara o DataFrame final com as colunas esperadas
