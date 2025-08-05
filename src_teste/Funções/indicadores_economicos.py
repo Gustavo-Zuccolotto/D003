@@ -1,4 +1,3 @@
-
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
@@ -118,7 +117,6 @@ def buscar_cotacoes(mes: int, ano: int, moeda="61"):
         print(f"[ERRO] Exceção ao buscar cotações PTAX: {e}")
         return pd.DataFrame()
 
-
 def get_all_prices(month: int, year: int):
     try:
         url = f'https://shockmetais.com.br/lme/{month}-{year}'
@@ -192,7 +190,6 @@ def buscar_igp_m(mes: int, ano: int):
         print(f"Erro ao buscar IGP-M: {str(e)}")
         return None
 
-
 def buscar_ipc(mes: int, ano: int):
     try:
         url = "https://www.inflationtool.com/rates/china/historical"
@@ -238,7 +235,6 @@ def buscar_ipc(mes: int, ano: int):
         print(f"Erro ao buscar IPC: {str(e)}")
         return None
 
-
 def buscar_selic(mes: int, ano: int): 
     try: 
         url = "https://www.bcb.gov.br/api/servico/sitebcb/historicotaxasjuros"
@@ -267,40 +263,68 @@ def buscar_paladio(mes: int, ano: int):
     options.add_argument("--headless")
     options.add_argument("--disable-gpu")
     options.add_argument("--no-sandbox")
-    options.add_argument("--log-level=3") 
+    options.add_argument("--log-level=3")
+
     driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
     wait = WebDriverWait(driver, 10)
+
+    def encontrar_tabela_paladio(tabelas):
+        texto_chave = "Palladium Prices"
+        for tabela in tabelas:
+            linhas = tabela.find_elements(By.TAG_NAME, "tr")
+            for linha in linhas:
+                if any(texto_chave in td.text for td in linha.find_elements(By.TAG_NAME, "td")):
+                    return tabela
+        return None
+
     try:
         driver.get("https://www.mastermeltgroup.com/fix-prices/")
-        # Use a more robust wait condition for the button
         wait.until(EC.element_to_be_clickable((By.ID, "historical-prices"))).click()
+
         input_data = wait.until(EC.presence_of_element_located((By.ID, "dateselect")))
         ultimo_dia = monthrange(ano, mes)[1]
-        # Clear existing text and then send keys
+        data_formatada = f"{ultimo_dia:02d}/{mes:02d}/{ano}"
         input_data.clear()
-        input_data.send_keys(f"{ultimo_dia:02d}/{mes:02d}/{ano}")
+        input_data.send_keys(data_formatada)
+
+        try:
+            tabela_antiga = wait.until(EC.presence_of_element_located(
+                (By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
+        except:
+            tabela_antiga = None
+
         wait.until(EC.element_to_be_clickable((By.XPATH, '//input[@value="SELECT"]'))).click()
-        # Wait for the table to be visible after selection
-        tabelas = wait.until(EC.presence_of_all_elements_located((By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
+
+        if tabela_antiga:
+            wait.until(EC.staleness_of(tabela_antiga))
+
+        tabelas = wait.until(EC.presence_of_all_elements_located(
+            (By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
+
+        tabela_correta = encontrar_tabela_paladio(tabelas)
+
         valores = []
-        for tabela in tabelas:
-            # Check if rows exist before iterating
-            rows = tabela.find_elements(By.TAG_NAME, "tr")
-            if rows:
-                for linha in rows[1:]: # Skip header row
-                    colunas = linha.find_elements(By.TAG_NAME, "td")
-                    if len(colunas) >= 2:
-                        texto = re.sub(r'[^\d.]', '', colunas[1].text.strip())
-                        try:
-                            valores.append(float(texto))
-                        except ValueError:
-                            continue
+        if tabela_correta:
+            linhas = tabela_correta.find_elements(By.TAG_NAME, "tr")[1:]  # Ignora cabeçalho
+            for linha in linhas:
+                colunas = linha.find_elements(By.TAG_NAME, "td")
+                if len(colunas) >= 2:
+                    texto = colunas[1].text.strip()
+                    texto_limpo = re.sub(r'[^\d.]', '', texto)  # Remove símbolos não numéricos
+                    try:
+                        valor = float(texto_limpo)
+                        valores.append(valor)
+                    except ValueError:
+                        continue
+
         if valores:
             return round(sum(valores)/len(valores), 2)
         return None
+
     except Exception as e:
-        print(f"Erro ao buscar Paládio: {e}")
-        return None
+        print(f"Erro ao processar: {e}")
+        return pd.DataFrame()
+
     finally:
         driver.quit()
 
@@ -364,8 +388,8 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
         "IPC China": ipc,
         "Taxa Selic": selic,
         "TBF Estimada": tbf_calc,
-        "Dólar Médio": dolar_medio,
-        "Euro Médio": euro_medio,
+        "Dólar": dolar_medio,
+        "Euro": euro_medio,
         "Cobre": media_metal.get("Cobre"),
         "Zinco": media_metal.get("Zinco"),
         "Chumbo": media_metal.get("Chumbo"),
@@ -386,7 +410,7 @@ def calcular_variacao_percentual(valor_atual, valor_anterior):
     if valor_atual is None or pd.isna(valor_atual):
         return None
     try:
-        return ((valor_atual - valor_anterior) / valor_anterior) * 100
+        return (valor_atual-valor_anterior)/valor_anterior # Salva em decimal
     except (TypeError, ZeroDivisionError):
         return None 
     except Exception as e:
@@ -477,23 +501,56 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     df_resultado['Mês Ref. Anterior'] = MESES_MAP[mes_anterior_nome]
     df_resultado['Ano Ref. Anterior'] = ano_anterior
 
-    colunas = ["Dólar Médio", "Euro Médio", "Cobre", "Zinco", "Chumbo", "Níquel", 
-               "Paládio", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada"]
+    valor_dolar_atual = df_atual.iloc[0].get("Dólar")
+    valor_dolar_anterior = df_anterior.iloc[0].get("Dólar")
+#--------------- TESTE ---------------#
+    # Calcula as variações dos metais
+    colunas_desejadas = ["Cobre", "Zinco", "Níquel", "Chumbo"]
+    for col in colunas_desejadas:
+        nova_col = f"Variação LME - {col}"
+        valor_atual = df_atual.iloc[0].get(col)
+        valor_anterior = df_anterior.iloc[0].get(col)
+        df_resultado[nova_col] = (
+            (valor_atual * valor_dolar_atual) /
+            (valor_anterior * valor_dolar_anterior) - 1
+        )
+# Calcula as variações do dólar e do euro
+    colunas_variacao = ["Dólar", "Euro", "Paládio"]
+    for col in colunas_variacao:
+        valor_atual = df_atual.iloc[0].get(col)
+        valor_anterior = df_anterior.iloc[0].get(col)
+        df_resultado[f"Variação {col}"] = (valor_atual-valor_anterior)/valor_anterior
+# Calcula a LME Latão
+    latão_atual = (0.6 * df_atual["Cobre"] + 0.4 * df_atual["Zinco"]) * df_atual["Dólar"]
+    latão_anterior = (0.6 * df_anterior["Cobre"] + 0.4 * df_anterior["Zinco"]) * df_anterior["Dólar"]
+    df_resultado["Variação LME - Latão"] = ((latão_atual / latão_anterior) - 1)
+# Calcula a SMM Zinco, SMM Latão, CBOT Prata e LME Cobre Prata
+    df_resultado["SMM Zinco"] = df_resultado["Variação LME - Zinco"] * 1.012
+    df_resultado["SMM Latão"] = df_resultado["Variação LME - Latão"] * 1.012
+    df_resultado["CBOT - Prata"] = df_resultado["Variação Dólar"]
+    df_resultado["Variação LME - Cobre Prata"] = df_resultado["Variação LME - Cobre"]
 
-    if df_anterior.empty:
-        for col in colunas:
-            df_resultado[f'Variação {col} (%)'] = None
-        return df_resultado
+#--------------- FIM DO TESTE ---------------#
+# Não teste ainda, mas ia testar não chamar aquela função toda hora e calcular a variação aqui mesmo
 
-    # 4. Calcular variações para cada indicador
-    for col_name in colunas:
-        valor_atual = df_atual.iloc[0].get(col_name)
-        valor_anterior = df_anterior.iloc[0].get(col_name)
 
-        print(f"[DEBUG] Indicador: {col_name} | Atual: {valor_atual} | Anterior: {valor_anterior}")
+    # colunas = ["Dólar Médio", "Euro Médio", "Cobre", "Zinco", "Chumbo", "Níquel", 
+    #            "Paládio", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada", ]
 
-        variacao = calcular_variacao_percentual(valor_atual, valor_anterior)
-        df_resultado[f'Variação {col_name} (%)'] = variacao
+    # if df_anterior.empty:
+    #     for col in colunas:
+    #         df_resultado[f'Variação {col} (%)'] = None
+    #     return df_resultado
+
+    # # 4. Calcular variações para cada indicador
+    # for col_name in colunas:
+    #     valor_atual = df_atual.iloc[0].get(col_name)
+    #     valor_anterior = df_anterior.iloc[0].get(col_name)
+
+    #     print(f"[DEBUG] Indicador: {col_name} | Atual: {valor_atual} | Anterior: {valor_anterior}")
+
+    #     variacao = calcular_variacao_percentual(valor_atual, valor_anterior)
+    #     df_resultado[f'Variação {col_name} (%)'] = variacao
 
     print("[OK] Cálculo de variações concluído.")
     return df_resultado

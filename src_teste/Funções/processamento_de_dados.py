@@ -1,4 +1,3 @@
-
 import pandas as pd
 import numpy as np
 import streamlit as st
@@ -125,7 +124,6 @@ def _processar_grupos_especiais(df: pd.DataFrame, grupos_especiais_map: dict) ->
 
     df_copy['Grupo'] = df_copy['Material'].astype(str).str[:2]
     
- 
     processed_df_parts = []
 
     handled_claves = set()
@@ -271,7 +269,7 @@ def calcular_mp_metais(mp: str, linha_indicadores: pd.Series, premio_metal_input
         float: Preço calculado da Matéria-Prima.
     """
     # Garante que os valores sejam numéricos e trata NaNs como 0
-    dolar = linha_indicadores.get('Dólar Médio', 0.0) or 0.0
+    dolar = linha_indicadores.get('Dólar', 0.0) or 0.0
     cobre = linha_indicadores.get('Cobre', 0.0) or 0.0
     zinco = linha_indicadores.get('Zinco', 0.0) or 0.0
     chumbo = linha_indicadores.get('Chumbo', 0.0) or 0.0
@@ -337,7 +335,7 @@ def calcular_taxa_financeira_itens(row: pd.Series, mp_anterior: float, perda_fus
     taxa_composta = calcular_juros_compostos_itens(dias, tbf_estimada)
     return (mp_anterior + perda_fusao + mdo_valor) * taxa_composta
 
-def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Series, linha_indicadores_anterior: pd.Series, inputs_fixos: pd.DataFrame, inputs_itens: pd.DataFrame, mes_input, compras_itens: pd.DataFrame) -> float:
+def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Series, linha_indicadores_anterior: pd.Series, inputs_fixos: pd.DataFrame) -> float:
     """
     Calcula a referência de mercado para um item específico.
     
@@ -366,18 +364,10 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
         pct_perda_fusao = 0.0
         premio_metal_input = 0.0
 
-    idx_col_name = f"Variação {indexador_nome} (%)"
+    idx_col_name = f"Variação {indexador_nome}"
     idx_value = linha_indicadores_atual.get(idx_col_name) # Já é a variação percentual
     idx = idx_value / 100 if pd.notna(idx_value) else 0.0
 
-# -------------------- TESTE --------------------#
-    if str(codigos).strip().startswith('10001040000'): # Use uma comparação mais flexível
-        print(f"Valor da variável 'codigos': '{codigos}' | Tipo: {type(codigos)}") # <-- VERIFIQUE O TIPO
-        print(f"O valor de preço anterior é {preco_medio_real}")
-        print(f"O valor de mp é {mp}")
-        print(f"O nome da coluna do indexador é '{idx_col_name}'")
-        print(f"O valor do indexador é {idx_value}")
-# -------------------- FIM DO TESTE --------------------#
     if pd.isna(mp) or mp == "":
         return preco_medio_real * (1 + idx)
     else:
@@ -387,16 +377,28 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
         frete = mp_anterior * pct_frete_aquisicao
         perda_fusao_valor = mp_anterior * pct_perda_fusao
         pct_mercado = row['% Mercado'] if pd.notna(row['% Mercado']) else 1.0 # Default para 1.0 (100%)
-        try:
-            mdo = inputs_itens.loc[inputs_itens['Código'] == row['Código'], f'{mes_input}'].values[0]
-        except IndexError:
-            mdo = 0
+
+        mdo = row['valor_mes'] if pd.notna(row['valor_mes']) else 0.0
 
         tbf_estimada = linha_indicadores_atual.get('TBF Estimada', 0.0)
         taxa_financeira_valor = calcular_taxa_financeira_itens(row, mp_anterior, perda_fusao_valor, mdo, tbf_estimada)
+        ref_merc = (mp_atual + frete + taxa_financeira_valor + mdo + perda_fusao_valor) * pct_mercado
 
-        
-        return (mp_atual + frete + taxa_financeira_valor + mdo + perda_fusao_valor) * pct_mercado
+        if str(codigos).strip().startswith('10001010000'): # Use uma comparação mais flexível
+            print(f"Valor da variável 'codigos': '{codigos}' | Tipo: {type(codigos)}") # <-- VERIFIQUE O TIPO
+            print(f"O valor de preço anterior é {preco_medio_real}")
+            print(f"O valor do indexador é {idx_value}")
+            print(f"O valor de mp ATUAL é {mp_atual}")
+            print(f"O valor de mp ANTERIOR é {mp_anterior}")
+            print(f"A porcentagem do do frete é {pct_frete_aquisicao}")
+            print(f"O valor do frete é {frete}")
+            print(f"O valor da pct_fusao é {pct_perda_fusao}")
+            print(f"O valor da perda de fusão é {perda_fusao_valor}")
+            print(f"O valor do pct_mercado é {pct_mercado}")
+            print(f"O valor do mdo é {mdo}")
+            print(f"O valor da taxa financeira é {taxa_financeira_valor}")
+            print(f"O valor de ref_merc é {ref_merc}")
+        return ref_merc
 
 
 # Em processamento_de_dados.py
@@ -438,7 +440,7 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
             # df_indicadores.iloc[0] refere-se à primeira linha, que deve conter as variações
             # get() é seguro para colunas que podem faltar, retornando um valor padrão
             ipc_china_variacao = df_indicadores.iloc[0].get('Variação IPC China (%)', 0.0) / 100
-            dolar_variacao = df_indicadores.iloc[0].get('Variação Dólar Médio (%)', 0.0) / 100
+            dolar_variacao = df_indicadores.iloc[0].get('Variação Dólar', 0.0) / 100
 
             # Tratar caso de NaN ou None para as variações após a divisão por 100
             if pd.isna(ipc_china_variacao):
@@ -446,7 +448,7 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
                 st.warning("Variação IPC China não disponível. Usando 0% para o cálculo.")
             if pd.isna(dolar_variacao):
                 dolar_variacao = 0.0
-                st.warning("Variação Dólar Médio não disponível. Usando 0% para o cálculo.")
+                st.warning("Variação Dólar não disponível. Usando 0% para o cálculo.")
         # === FIM DO BLOCO DE OBTENÇÃO DE INDICADORES ===
 
         xls = pd.ExcelFile(ref_file_path)
@@ -558,21 +560,24 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
     """
     try:
         # Etapas de pré-processamento comuns
-        df_base = _processar_dados_base(df_original, codigos_ref, centros_selecionados, 'itens')
-
+        # df_base = _processar_dados_base(df_original, codigos_ref, centros_selecionados, 'itens')
+        df_base = df_original
+        df_base['Material'] = df_base['Material'].astype(str).str.strip()
+        df_base['Material'] = df_base['Material'].str.replace(r'\D+', '', regex=True).str.lstrip('0')
+        df_base = df_base[df_base['Material'] != ''] # Remove linhas com material vazio após limpeza
+        contagem = df_base['Material'].value_counts()
+        print(contagem)
         # Agrupamento e cálculo do Preço Médio Real
-        agrupado = df_base.groupby(['Material', 'Descrição do item'], as_index=False).agg(
-            Valor_Liquido=('Valor Total Líquido', 'sum'),
+        agrupado = df_base.groupby(['Material', 'Descrição do item','Centro'], as_index=False).agg(
+            Valor_Liquido=('Valor líquido', 'sum'),
             Quantidade=('Quantidade', 'sum')
         )
+        print(agrupado.head())
         # agrupado = agrupado.rename(columns={"Material": "Código"})
         agrupado['Preço Médio Atual'] = np.where(agrupado['Quantidade'] > 0, agrupado['Valor_Liquido'] / agrupado['Quantidade'], 0.0)
         
         # Merge com inputs específicos de itens
         agrupado = agrupado.rename(columns={'Material': 'Código'}).astype(str) # Renomeia para 'Código' para merge com inputs_itens
-        inputs_itens['Código'] = inputs_itens['Código'].astype(str)
-        agrupado = agrupado.merge(inputs_itens[['Código','% Mercado','Número de dias']],
-                                   on='Código', how='left')
         # Obtém as linhas de indicadores atual e anterior para cálculo da referência
         mes_atual_sigla = df_indicadores['Mês'].iloc[0].lower()
         ano_atual_indicador = df_indicadores['Ano'].iloc[0]
@@ -580,6 +585,7 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
             (df_indicadores['Ano'] == ano_atual_indicador) & 
             (df_indicadores['Mês'].str.lower() == mes_atual_sigla)
         ].iloc[0] # Assume que sempre haverá uma linha para o mês atual
+        # print(linha_indicadores_atual)
 
         mes_anterior_sigla = df_indicadores['Mês Ref. Anterior'].iloc[0].lower()
         ano_anterior_indicador = df_indicadores['Ano Ref. Anterior'].iloc[0]
@@ -596,38 +602,55 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
         # Calcula a Referência de Mercado para cada item
         compras_itens['Código'] = compras_itens['Código'].astype(str)
         compras_itens['Código'] = compras_itens['Código'].str.strip().str.lower()
-        agrupado['Código'] = agrupado['Código'].str.strip().str.lower()
-
-        agrupado['Código'] = agrupado['Código'].str.replace(r'\.0$', '', regex=True)
         compras_itens['Código'] = compras_itens['Código'].str.replace(r'\.0$', '', regex=True)
 
+        inputs_itens['Código'] = inputs_itens['Código'].astype(str)
+        inputs_itens['Código'] = inputs_itens['Código'].str.strip().str.lower()
+        inputs_itens['Código'] = inputs_itens['Código'].str.replace(r'\.0$', '', regex=True)
+
+        agrupado['Código'] = agrupado['Código'].str.strip().str.lower()
+        agrupado['Código'] = agrupado['Código'].str.replace(r'\.0$', '', regex=True)
+
         teste = teste.rename(columns={"itensref": "Código"})
+
+        print(agrupado.columns.tolist())
+
+        coluna_dinamica_mes = f'{mes_input}' 
+        colunas_para_selecionar = ['Código', 'Número de dias', '% Mercado', coluna_dinamica_mes]
+
+        agrupado = agrupado.merge(inputs_itens[colunas_para_selecionar],on="Código",how="left")
+        agrupado = agrupado.rename(columns={coluna_dinamica_mes: 'valor_mes'})
+
+        print(agrupado.columns.tolist())
 
         agrupado = agrupado.merge(compras_itens[['Código', 'Preço Compras']], on="Código", how="left")
         agrupado = agrupado.merge(teste[['Código', 'indexador','principaismp']], on="Código", how="left")
         
         agrupado['Referência de Mercado'] = agrupado.apply(
-            lambda row: calcular_ref_mercado_itens(row, linha_indicadores_atual, linha_indicadores_anterior, inputs_fixos, inputs_itens, mes_input, compras_itens), axis=1
+            lambda row: calcular_ref_mercado_itens(row, linha_indicadores_atual, linha_indicadores_anterior, inputs_fixos), axis=1
         )
         agrupado['Quantidade'] = pd.to_numeric(agrupado['Quantidade'], errors='coerce')
         agrupado['Valor_Liquido'] = pd.to_numeric(agrupado['Valor_Liquido'], errors='coerce')
-        print(agrupado.info())
         # Cálculos finais de Saving
-        agrupado['Saving'] = agrupado['Valor_Liquido'] - (agrupado['Quantidade'] * agrupado['Referência de Mercado'])
-        agrupado['Saving %'] = np.where(agrupado['Valor_Liquido'] != 0, agrupado['Saving'] / agrupado['Valor_Liquido'] * 100, 0.0)
-
+        if agrupado['Referência de Mercado'] != "":
+            agrupado['Saving'] = agrupado['Valor_Liquido'] - (agrupado['Quantidade'] * agrupado['Referência de Mercado']) 
+            agrupado['Saving %'] = np.where(agrupado['Valor_Liquido'] != 0, agrupado['Saving'] / agrupado['Valor_Liquido'] * 100, 0.0)
+        else:
+            agrupado['Saving'] == 0
+            agrupado['Saving %'] == 0
         # Prepara o DataFrame final com as colunas esperadas
         resultado_final = agrupado.rename(columns={
             'Código': 'Material',
             'Descricao': 'Descrição do item',
             'Valor_Liquido': 'Valor Total Líquido',
             'Preço Médio Atual': 'Preço unitário sem imposto',
-            'Preço Compras': 'Preço anterior'
+            'Preço Compras': 'Preço anterior',
+            'indexador': 'Indexador'
         })
         
         resultado_final = _adicionar_data(resultado_final, df_original) # Adiciona a data
         
-        final_cols = ['Data', 'Material', 'Descrição do item', 'Quantidade', 'Valor Total Líquido', 
+        final_cols = ['Data', 'Material', 'Descrição do item', 'Centro', 'Indexador', 'Quantidade', 'Valor Total Líquido', 
                       'Preço unitário sem imposto', 'Preço anterior', 'Referência de Mercado', 'Saving', 'Saving %']
         
         return resultado_final[final_cols].round(2)
