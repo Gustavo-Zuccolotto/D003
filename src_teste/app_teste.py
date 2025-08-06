@@ -187,46 +187,25 @@ if main_file:
         )
 
         try:
-            #
             inputs_fixos, inputs_itens = carregar_inputs_manuais(ano_input)
+
+            ano_anterior = ano_input - 1
+            compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
+            ref_file = compras_folder_path / f"Compras_{ano_anterior}.xlsx"
+            xls = pd.ExcelFile(ref_file)
+            compras = pd.read_excel(xls)                
+            if not ref_file.exists():
+                st.error(f"Arquivo de compras do ano anterior não encontrado: {ref_file}. Certifique-se de que o arquivo existe na pasta 'Compras'.")
+                st.stop()
 
             if modo == 'itens':
                 codigos_ref_file_path = carregar_referencia_por_modo(modo)
-                codigos_ref, teste = carregar_codigos_ref(codigos_ref_file_path)
-    
-                if codigos_ref:
-                    print(f"A lista com {len(codigos_ref)} códigos está pronta para ser usada!")
-
-                ano_anterior_compras = ano_input - 1
-                compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
-                ref_file_for_itens = compras_folder_path / f"Compras_{ano_anterior_compras}.xlsx"
-                xls = pd.ExcelFile(ref_file_for_itens)
-                compras_itens = pd.read_excel(xls)
-                if not ref_file_for_itens.exists():
-                    st.error(f"Arquivo de compras do ano anterior não encontrado para itens: {ref_file_for_itens}. Certifique-se de que o arquivo existe na pasta 'Compras'.")
-                    st.stop()
-            
+                codigos_ref, referencia = carregar_codigos_ref(codigos_ref_file_path)
 
             elif modo == 'louças':
                 
-                ref_file_for_loucas = None 
-                ano_anterior_compras = ano_input - 1
-                compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
-                ref_file_for_loucas = compras_folder_path / f"Compras_{ano_anterior_compras}.xlsx"
-                
-                #
-                if not ref_file_for_loucas.exists():
-                    st.error(f"Arquivo de compras do ano anterior não encontrado para louças: {ref_file_for_loucas}. Certifique-se de que o arquivo existe na pasta 'Compras'.")
-                    st.stop()
-                
-                
                 codigos_ref_file_path = carregar_referencia_por_modo(modo)
-                codigos_ref, _ = carregar_codigos_ref(codigos_ref_file_path)
-
-            if not codigos_ref:
-                st.warning("Não foi possível carregar os códigos de referência. Certifique-se de que o arquivo existe e está no formato correto.")
-                st.stop()
-
+                codigos_ref, referencia = carregar_codigos_ref(codigos_ref_file_path)
    
             df_indicadores_coletados = coletar_e_calcular_variacoes_indicadores(mes_input, ano_input)
             
@@ -236,14 +215,14 @@ if main_file:
 
             # Processamento de acordo com o modo selecionado
             if modo == 'itens':
-                resultado = processar_itens(dados, codigos_ref, centros_sel, df_indicadores_coletados, inputs_fixos, teste, inputs_itens, mes_input, compras_itens)
+                resultado = processar_itens(dados, codigos_ref, centros_sel, df_indicadores_coletados, inputs_fixos, referencia, inputs_itens, mes_input, compras)
             else: 
-                resultado = processar_loucas(dados, codigos_ref, centros_sel, ref_file=ref_file_for_loucas, df_indicadores=df_indicadores_coletados)
+                resultado = processar_loucas(dados, codigos_ref, centros_sel, ref_file=ref_file, df_indicadores=df_indicadores_coletados)
             st.session_state.resultado = resultado
 
             if not resultado.empty:
-                total_valor = resultado['Valor Total Líquido'].sum()
-                total_quantidade = resultado['Quantidade'].sum()
+                total_valor = resultado['valor_liquido_total'].sum()
+                total_quantidade = resultado['quantidade'].sum()
                 preco_medio_global = total_valor / total_quantidade if total_quantidade > 0 else 0
 
                 exibir_kpis(total_valor, total_quantidade, preco_medio_global)

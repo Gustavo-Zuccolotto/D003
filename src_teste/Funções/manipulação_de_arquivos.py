@@ -30,20 +30,20 @@ def carregar_codigos_ref(file_path):
             st.error(f"Arquivo de referência não encontrado: {file_path}")
             return []
         
-        df = pd.read_excel(file_path, dtype=str)
+        referencia = pd.read_excel(file_path, dtype=str)
         # Normaliza nomes das colunas
-        df.columns = df.columns.str.strip().str.lower().str.replace('[^a-z0-9_]', '', regex=True)
+        referencia.columns = referencia.columns.str.strip().str.lower().str.replace('[^a-z0-9_]', '', regex=True)
         
         # Encontra a coluna de referência (e.g., 'itensref')
-        col_ref = next((col for col in df.columns if 'itensref' in col), None)
+        col_ref = next((col for col in referencia.columns if 'codigo' in col), None)
         if not col_ref:
-            st.error("Coluna 'Itens Ref' não encontrada no arquivo de referência!")
-            st.write("Colunas disponíveis:", df.columns.tolist())
+            st.error("Coluna 'Código' não encontrada no arquivo de referência!")
+            st.write("Colunas disponíveis:", referencia.columns.tolist())
             return []
         
         # Limpa e converte os códigos para int
         codigos = (
-            df[col_ref]
+            referencia[col_ref]
             .astype(str)
             .str.strip()
             .str.replace(r'\D+', '', regex=True) # Remove caracteres não-dígitos
@@ -53,7 +53,7 @@ def carregar_codigos_ref(file_path):
         codigos_validos = codigos[codigos.str.isdigit()].astype(int).unique()
         st.success(f"✅ {len(codigos_validos)} códigos válidos carregados do arquivo de referência: {Path(file_path).name}")
         # Amostra de códigos removida daqui
-        return codigos_validos.tolist(), df
+        return codigos_validos.tolist(), referencia
     except Exception as e:
         st.error(f"Erro ao processar códigos de referência: {str(e)}")
         return []
@@ -79,7 +79,7 @@ def carregar_inputs_manuais(ano: int):
         if "Itens" in xls.sheet_names:
             inputs_itens = pd.read_excel(xls, sheet_name="Itens")
             inputs_itens.columns = inputs_itens.columns.str.strip()
-            inputs_itens['Código'] = inputs_itens['Código'].astype(str)
+            inputs_itens['codigo'] = inputs_itens['codigo'].astype(str)
         else:
             st.warning(f"Aba 'Itens' não encontrada em {file_name}. Retornando DataFrame vazio para inputs de itens.")
             inputs_itens = pd.DataFrame()
