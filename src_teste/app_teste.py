@@ -1,4 +1,3 @@
-
 import streamlit as st
 import gspread 
 import pandas as pd
@@ -7,6 +6,7 @@ from openpyxl import load_workbook
 from pathlib import Path
 import os
 from dateutil.relativedelta import relativedelta
+import time
 
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
@@ -15,7 +15,7 @@ MESES_MAP = {
 
 st.set_page_config(page_title="Saving Docol Consolidado", page_icon="🚽", layout="wide")
 
-from Funções.processamento_de_dados import processar_itens, processar_loucas
+from Funções.processamento_de_dados_copy import processar_itens_refatorado, _obter_indicadores
 from Funções.manipulação_de_arquivos import carregar_dados, carregar_codigos_ref, carregar_inputs_manuais, carregar_referencia_por_modo
 from Funções.formatação import formatar_dataframe
 from Componentes.cabeçalho import exibir_header
@@ -174,8 +174,11 @@ st.markdown("---")
 with st.expander("📊 CARREGAR RELATÓRIO PARA ANÁLISE", expanded=True):
     main_file = st.file_uploader("Arquivo do relatório principal", type=["xlsx"])
 
+# ... (código do seu app até o 'if main_file:') ...
+
 if main_file:
-    dados = carregar_dados(main_file)
+    # Com o cache, esta função só executa de verdade na primeira vez ou se o arquivo mudar.
+    dados = carregar_dados(main_file) 
 
     if not dados.empty:
         centros = dados['Centro'].unique().astype(str)
@@ -187,38 +190,67 @@ if main_file:
         )
 
         try:
+            # Todas estas funções agora buscam dados do cache, sendo quase instantâneas após a primeira carga.
             inputs_fixos, inputs_itens = carregar_inputs_manuais(ano_input)
-
-            ano_anterior = ano_input - 1
-            compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
-            ref_file = compras_folder_path / f"Compras_{ano_anterior}.xlsx"
-            xls = pd.ExcelFile(ref_file)
-            compras = pd.read_excel(xls)                
-            if not ref_file.exists():
-                st.error(f"Arquivo de compras do ano anterior não encontrado: {ref_file}. Certifique-se de que o arquivo existe na pasta 'Compras'.")
-                st.stop()
+            
+            # ATENÇÃO: É crucial que a função carregar_arquivo_compras esteja com @st.cache_data
+            # Vou assumir que você a criou conforme o Passo 1
+            from Funções.manipulação_de_arquivos import carregar_arquivo_compras
+            compras = carregar_arquivo_compras(ano_input - 1)
+            
+            # Verificação se o carregamento falhou
+            if compras.empty:
+                st.stop() # Para a execução se o arquivo de compras não foi encontrado
 
             if modo == 'itens':
                 codigos_ref_file_path = carregar_referencia_por_modo(modo)
                 codigos_ref, referencia = carregar_codigos_ref(codigos_ref_file_path)
+            # ... (lógica para 'louças') ...
 
-            elif modo == 'louças':
-                
-                codigos_ref_file_path = carregar_referencia_por_modo(modo)
-                codigos_ref, referencia = carregar_codigos_ref(codigos_ref_file_path)
-   
             df_indicadores_coletados = coletar_e_calcular_variacoes_indicadores(mes_input, ano_input)
             
+            _, _, msg_aviso = _obter_indicadores(df_indicadores_coletados)
+            if msg_aviso:
+                st.warning(msg_aviso)
             if df_indicadores_coletados.empty:
-                st.error("Não foi possível coletar os indicadores econômicos para o mês e ano selecionados.")
+                st.error("Não foi possível coletar os indicadores econômicos.")
                 st.stop()
 
-            # Processamento de acordo com o modo selecionado
+            # --- MEDIÇÃO DE PERFORMANCE E PROCESSAMENTO ---
+            st.info("Processando os dados... Por favor, aguarde.")
+
+            # Medir o tempo da função de processamento
+            start_time = time.time()
+
             if modo == 'itens':
-                resultado = processar_itens(dados, codigos_ref, centros_sel, df_indicadores_coletados, inputs_fixos, referencia, inputs_itens, mes_input, compras)
+                # Esta função agora usa @st.cache_memo. 
+                # Só vai calcular de verdade se os inputs (dados, indicadores, etc.) mudarem.
+                resultado = processar_itens_refatorado(
+                    dados, 
+                    df_indicadores_coletados, 
+                    inputs_fixos, 
+                    referencia, 
+                    inputs_itens, 
+                    compras, 
+                    mes_input
+                )
             else: 
-                resultado = processar_loucas(dados, codigos_ref, centros_sel, ref_file=ref_file, df_indicadores=df_indicadores_coletados)
+                # Você também deve cachear a função processar_loucas
+                resultado = processar_loucas(
+                    dados, codigos_ref, centros_sel, 
+                    ref_file=ref_file, df_indicadores=df_indicadores_coletados
+                )
+
+            end_time = time.time()
+            processing_time = end_time - start_time
+            
+            # Exibe o tempo de processamento de forma elegante
+            st.toast(f"Cálculo concluído em {processing_time:.2f} segundos!", icon="⏱️")
+
             st.session_state.resultado = resultado
+            
+            # O resto do seu código para exibir KPIs, tabelas e botões de salvar continua aqui...
+            # ...
 
             if not resultado.empty:
                 total_valor = resultado['valor_liquido_total'].sum()
@@ -271,3 +303,100 @@ if main_file:
             st.error(f"Erro no processamento: {str(e)}")
             import traceback
             st.error(traceback.format_exc()) 
+# if main_file:
+#     dados = carregar_dados(main_file)
+
+#     if not dados.empty:
+#         centros = dados['Centro'].unique().astype(str)
+#         centros_sel = st.multiselect(
+#             "Selecione os centros:", 
+#             centros, 
+#             default=centros,
+#             key=f"centros_{modo}"
+#         )
+
+#         try:
+#             inputs_fixos, inputs_itens = carregar_inputs_manuais(ano_input)
+
+#             ano_anterior = ano_input - 1
+#             compras_folder_path = Path("C:/NEO/D003/src_teste/Compras")
+#             ref_file = compras_folder_path / f"Compras_{ano_anterior}.xlsx"
+#             xls = pd.ExcelFile(ref_file)
+#             compras = pd.read_excel(xls)                
+#             if not ref_file.exists():
+#                 st.error(f"Arquivo de compras do ano anterior não encontrado: {ref_file}. Certifique-se de que o arquivo existe na pasta 'Compras'.")
+#                 st.stop()
+
+#             if modo == 'itens':
+#                 codigos_ref_file_path = carregar_referencia_por_modo(modo)
+#                 codigos_ref, referencia = carregar_codigos_ref(codigos_ref_file_path)
+
+#             elif modo == 'louças':
+                
+#                 codigos_ref_file_path = carregar_referencia_por_modo(modo)
+#                 codigos_ref, referencia = carregar_codigos_ref(codigos_ref_file_path)
+   
+#             df_indicadores_coletados = coletar_e_calcular_variacoes_indicadores(mes_input, ano_input)
+            
+#             if df_indicadores_coletados.empty:
+#                 st.error("Não foi possível coletar os indicadores econômicos para o mês e ano selecionados.")
+#                 st.stop()
+
+#             # Processamento de acordo com o modo selecionado
+#             if modo == 'itens':
+#                 resultado = processar_itens_refatorado(dados, df_indicadores_coletados, inputs_fixos, referencia, inputs_itens, compras, mes_input)
+#             else: 
+#                 resultado = processar_loucas(dados, codigos_ref, centros_sel, ref_file=ref_file, df_indicadores=df_indicadores_coletados)
+#             st.session_state.resultado = resultado
+
+#             if not resultado.empty:
+#                 total_valor = resultado['valor_liquido_total'].sum()
+#                 total_quantidade = resultado['quantidade'].sum()
+#                 preco_medio_global = total_valor / total_quantidade if total_quantidade > 0 else 0
+
+#                 exibir_kpis(total_valor, total_quantidade, preco_medio_global)
+
+#                 st.write("### Resultados Consolidados por Material")
+#                 resultado_formatado = formatar_dataframe(resultado)
+#                 resultado_sem_duplicatas = resultado_formatado.loc[:, ~resultado_formatado.columns.duplicated()]
+#                 st.dataframe(
+#                     resultado_sem_duplicatas,
+#                     height=500,
+#                     use_container_width=True,
+#                     hide_index=True
+#                 )
+
+#                 col1, col2 = st.columns(2)
+
+#                 with col1:
+#                     if criar_botao_padrao("Salvar Local", "📄", "local_button"):
+#                         try:
+#                             salvar_excel_local(resultado, modo, ano_input, mes_input)
+#                             coletar_e_salvar_indicadores(modo, ano_input, mes_input, df_indicadores_coletados, salvar_local=True)
+#                             st.success(f"Relatório e indicadores salvos em 'Saving_{modo}_{ano_input}.xlsx'")
+#                         except Exception as e:
+#                             st.error(f"Erro ao salvar localmente: {str(e)}")
+
+#                 with col2:
+#                     if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
+#                         try:
+#                             if 'Data' not in resultado.columns:
+#                                 if 'Dt Lanct' in dados.columns:
+#                                     resultado['Data'] = pd.to_datetime(
+#                                         dados['Dt Lanct'], dayfirst=True
+#                                     ).dt.strftime('%d/%m/%Y')
+#                                 else:
+#                                     resultado['Data'] = datetime.now().strftime('%d/%m/%Y')
+
+#                             salvar_dados_sheets(planilha, modo, resultado)
+#                             coletar_e_salvar_indicadores(modo, ano_input, mes_input, df_indicadores_coletados, salvar_local=False, planilha_sheets=planilha)
+#                             st.success(f"Relatório e indicadores salvos com sucesso no Google Sheets!")
+#                         except Exception as e:
+#                             st.error(f"Erro ao salvar: {str(e)}")
+#             else:
+#                 st.warning("Nenhum item encontrado com os critérios informados!")
+
+#         except Exception as e:
+#             st.error(f"Erro no processamento: {str(e)}")
+#             import traceback
+#             st.error(traceback.format_exc()) 

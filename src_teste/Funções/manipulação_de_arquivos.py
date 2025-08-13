@@ -20,6 +20,21 @@ def carregar_dados(arquivo):
         st.error(f"Erro ao carregar arquivo: {str(e)}")
         return pd.DataFrame()
 
+def carregar_arquivo_compras(ano_anterior):
+    """Carrega o arquivo de compras de um ano específico."""
+    compras_folder_path = Path("./Compras") # Usar caminho relativo é melhor
+    ref_file = compras_folder_path / f"Compras_{ano_anterior}.xlsx"
+    if not ref_file.exists():
+        st.error(f"Arquivo de compras do ano anterior não encontrado: {ref_file}.")
+        return pd.DataFrame() # Retorna um DataFrame vazio em caso de erro
+    
+    # Adicionar um try-except é uma boa prática
+    try:
+        return pd.read_excel(ref_file)
+    except Exception as e:
+        st.error(f"Erro ao ler o arquivo {ref_file}: {e}")
+        return pd.DataFrame()
+
 def carregar_codigos_ref(file_path):
     """
     Carrega códigos de referência de um arquivo Excel, limpando e validando-os.

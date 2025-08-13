@@ -177,7 +177,6 @@ def calcular_ref_mercado_itens(row: pd.Series, linha_indicadores_atual: pd.Serie
 
         return ref_merc
 
-# Em processamento_de_dados.py
 
 def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_path: Path, df_indicadores: pd.DataFrame) -> pd.DataFrame:
     """
@@ -196,7 +195,7 @@ def _adicionar_colunas_comparativas_loucas(resultado_df: pd.DataFrame, ref_file_
         FileNotFoundError: Se o arquivo de referência não for encontrado.
         ValueError: Se colunas ou abas necessárias não forem encontradas no arquivo de referência.
     """
-    
+
     if not ref_file_path or not ref_file_path.exists():
         st.warning(f"Arquivo de referência não fornecido ou não encontrado para comparação histórica de louças: {ref_file_path}")
         # Retorna o DataFrame original com colunas de saving como NaN/0
@@ -322,6 +321,7 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
         # Etapas de pré-processamento comuns
         # df_base = _processar_dados_base(df_original, codigos_ref, centros_selecionados, 'itens')
         df_base = df_original.copy()
+        print(df_base.head())
         df_base['Material'] = df_base['Material'].astype(str).str.strip()
         df_base['Material'] = df_base['Material'].str.replace(r'\D+', '', regex=True).str.lstrip('0')
         df_base = df_base[df_base['Material'] != ''] # Remove linhas com material vazio após limpeza
@@ -389,7 +389,7 @@ def processar_itens(df_original: pd.DataFrame, codigos_ref: list, centros_seleci
         condicao = (agrupado['ref_merc']>0) & agrupado['ref_merc'].notna()
         agrupado['saving'] = np.where(condicao, agrupado['valor_liquido']-(agrupado['ref_merc']*agrupado['quantidade']),0)
         agrupado['saving_perc'] = np.where(agrupado['valor_liquido'] != 0, (agrupado['saving'] / agrupado['valor_liquido']) * 100, 0)
-                                      
+        
         # Prepara o DataFrame final com as colunas esperadas
         agrupado = _adicionar_data(agrupado, df_original) # Adiciona a data
         
