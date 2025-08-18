@@ -12,7 +12,16 @@ def criar_botao_padrao(label, icone=None, key=None, ajuda=None):
         use_container_width=True
     )
 
-def exibir_botao_voltar():
+def exibir_botao_voltar(is_home=False):
+    """
+    Exibe o botão de voltar ao menu principal.
+    
+    Args:
+        is_home (bool): Se True, não exibe o botão (já estamos na tela inicial)
+    """
+    if is_home:
+        return False
+        
     if 'modo' in st.session_state:
         if st.button("← Voltar ao Menu", key="voltar", 
                     use_container_width=True,

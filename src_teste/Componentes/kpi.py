@@ -6,7 +6,7 @@ def exibir_kpis(total_valor, total_quantidade, preco_medio_global):
     with col1:
         st.markdown(f"""
             <div class="kpi">
-                <h3>Valor Total Consolidado</h3>
+                <h3>Valor Total Saving</h3>
                 <p>R$ {locale.format_string('%.2f', total_valor, grouping=True)}</p>
             </div>
         """, unsafe_allow_html=True)

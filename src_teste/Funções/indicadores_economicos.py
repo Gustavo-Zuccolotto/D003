@@ -14,7 +14,6 @@ from concurrent.futures import ThreadPoolExecutor
 import re
 from dateutil.relativedelta import relativedelta 
 
-# Dicionário de meses embutido (necessário aqui também para a função de variação)
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
@@ -24,43 +23,6 @@ def obter_primeiro_ultimo_dia(mes: int, ano: int):
     primeiro_dia = datetime(ano, mes, 1)
     ultimo_dia = (primeiro_dia.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     return primeiro_dia.strftime("%d/%m/%Y"), ultimo_dia.strftime("%d/%m/%Y")
-
-# def buscar_cotacoes(mes: int, ano: int, moeda="61"):
-#     data_inicio, data_fim = obter_primeiro_ultimo_dia(mes, ano)
-#     url = "https://ptax.bcb.gov.br/ptax_internet/consultaBoletim.do?method=consultarBoletim"
-#     headers = {
-#         "Content-Type": "application/x-www-form-urlencoded",
-#         "Referer": "https://ptax.bcb.gov.br/",
-#         "User-Agent": "Mozilla/5.0"
-#     }
-#     data = {
-#         "RadOpcao": "1",
-#         "DATAINI": data_inicio,
-#         "DATAFIM": data_fim,
-#         "ChkMoeda": moeda
-#     }
-#     response = requests.post(url, headers=headers, data=data)
-#     if response.status_code != 200:
-#         return pd.DataFrame()
-#     soup = BeautifulSoup(response.text, "html.parser")
-#     table = soup.find("table")
-#     if not table:
-#         return pd.DataFrame()
-#     dados = []
-#     for row in table.find_all("tr")[1:]:
-#         cols = row.find_all("td")
-#         if len(cols) > 3:
-#             data = cols[0].text.strip()
-#             venda = cols[3].text.strip().replace(",", ".")
-#             if venda not in ["A", ""]:
-#                 try:
-#                     dados.append([data, float(venda)])
-#                 except ValueError:
-#                     continue
-#     nome = "Euro Venda" if moeda == "222" else "Dólar Venda"
-#     df = pd.DataFrame(dados, columns=["Data", f"{nome}"])
-#     df["Data"] = pd.to_datetime(df["Data"], format="%d/%m/%Y", errors="coerce")
-#     return df
 
 def buscar_cotacoes(mes: int, ano: int, moeda="61"):
     data_inicio, data_fim = obter_primeiro_ultimo_dia(mes, ano)
@@ -417,54 +379,6 @@ def calcular_variacao_percentual(valor_atual, valor_anterior):
         print(f"Erro ao calcular variação: {e}")
         return None
 
-# def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int):
-#     """
-#     Coleta os indicadores para o mês atual e o mês anterior,
-#     e calcula a variação percentual para cada indicador.
-#     Retorna um DataFrame contendo os dados do mês atual e as variações em relação ao mês anterior.
-#     """
-#     meses_ordem = list(MESES_MAP.keys())
-    
-#     # 1. Coletar dados do mês atual
-#     df_atual = coletar_indicadores(mes_input_nome, ano_input) 
-    
-#     if df_atual.empty:
-#         print("Não foi possível coletar dados para o mês atual. Variações não calculadas.")
-#         return pd.DataFrame()
-
-#     # 2. Determinar mês/ano anterior
-#     mes_num_atual_idx = meses_ordem.index(mes_input_nome) 
-
-#     if mes_num_atual_idx > 0:
-#         mes_anterior_nome = meses_ordem[mes_num_atual_idx - 1]
-#         ano_anterior = ano_input
-#     else:
-#         mes_anterior_nome = "Dezembro"
-#         ano_anterior = ano_input - 1
-    
-#     # 3. Coletar dados do mês anterior
-#     df_anterior = coletar_indicadores(mes_anterior_nome, ano_anterior)
-
-#     df_resultado = df_atual.copy()
-#     df_resultado['Mês Ref. Anterior'] = MESES_MAP[mes_anterior_nome]
-#     df_resultado['Ano Ref. Anterior'] = ano_anterior
-    
-#     if df_anterior.empty:
-#         print(f"Não foi possível coletar dados para o mês anterior ({mes_anterior_nome}/{ano_anterior}). Variações não calculadas.")
-#         for col_name in ["Dólar Médio", "Euro Médio", "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada"]:
-#              df_resultado[f'Variação {col_name} (%)'] = None
-#         return df_resultado
-
-#     # 4. Calcular variações para cada indicador
-#     for col_name in ["Dólar Médio", "Euro Médio", "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada"]:
-#         valor_atual = df_atual.iloc[0].get(col_name)
-#         valor_anterior = df_anterior.iloc[0].get(col_name)
-        
-#         variacao = calcular_variacao_percentual(valor_atual, valor_anterior)
-#         df_resultado[f'Variação {col_name} (%)'] = variacao
-
-#     return df_resultado
-
 def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int):
     """
     Coleta os indicadores para o mês atual e o mês anterior,
@@ -475,14 +389,12 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
 
     meses_ordem = list(MESES_MAP.keys())
 
-    # 1. Coletar dados do mês atual
     df_atual = coletar_indicadores(mes_input_nome, ano_input)
     if df_atual.empty:
         print("❌ Não foi possível coletar dados para o mês atual. Variações não calculadas.")
         return pd.DataFrame()
     print("[OK] Dados do mês atual coletados com sucesso.")
 
-    # 2. Determinar mês/ano anterior
     mes_num_atual_idx = meses_ordem.index(mes_input_nome)
     if mes_num_atual_idx > 0:
         mes_anterior_nome = meses_ordem[mes_num_atual_idx - 1]
@@ -492,7 +404,6 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
         ano_anterior = ano_input - 1
     print(f"[INFO] Mês anterior identificado: {mes_anterior_nome}/{ano_anterior}")
 
-    # 3. Coletar dados do mês anterior
     df_anterior = coletar_indicadores(mes_anterior_nome, ano_anterior)
     if df_anterior.empty:
         print(f"⚠️ Não foi possível coletar dados para o mês anterior ({mes_anterior_nome}/{ano_anterior}). Variações não calculadas.")
@@ -503,8 +414,7 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
 
     valor_dolar_atual = df_atual.iloc[0].get("Dólar")
     valor_dolar_anterior = df_anterior.iloc[0].get("Dólar")
-#--------------- TESTE ---------------#
-    # Calcula as variações dos metais
+
     colunas_desejadas = ["Cobre", "Zinco", "Níquel", "Chumbo"]
     for col in colunas_desejadas:
         nova_col = f"Variação LME - {col}"
@@ -514,43 +424,18 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
             (valor_atual * valor_dolar_atual) /
             (valor_anterior * valor_dolar_anterior) - 1
         )
-# Calcula as variações do dólar e do euro
     colunas_variacao = ["Dólar", "Euro", "Paládio"]
     for col in colunas_variacao:
         valor_atual = df_atual.iloc[0].get(col)
         valor_anterior = df_anterior.iloc[0].get(col)
         df_resultado[f"Variação {col}"] = (valor_atual-valor_anterior)/valor_anterior
-# Calcula a LME Latão
     latão_atual = (0.6 * df_atual["Cobre"] + 0.4 * df_atual["Zinco"]) * df_atual["Dólar"]
     latão_anterior = (0.6 * df_anterior["Cobre"] + 0.4 * df_anterior["Zinco"]) * df_anterior["Dólar"]
     df_resultado["Variação LME - Latão"] = ((latão_atual / latão_anterior) - 1)
-# Calcula a SMM Zinco, SMM Latão, CBOT Prata e LME Cobre Prata
     df_resultado["SMM Zinco"] = df_resultado["Variação LME - Zinco"] * 1.012
     df_resultado["SMM Latão"] = df_resultado["Variação LME - Latão"] * 1.012
     df_resultado["CBOT - Prata"] = df_resultado["Variação Dólar"]
     df_resultado["Variação LME - Cobre Prata"] = df_resultado["Variação LME - Cobre"]
-
-#--------------- FIM DO TESTE ---------------#
-# Não teste ainda, mas ia testar não chamar aquela função toda hora e calcular a variação aqui mesmo
-
-
-    # colunas = ["Dólar Médio", "Euro Médio", "Cobre", "Zinco", "Chumbo", "Níquel", 
-    #            "Paládio", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada", ]
-
-    # if df_anterior.empty:
-    #     for col in colunas:
-    #         df_resultado[f'Variação {col} (%)'] = None
-    #     return df_resultado
-
-    # # 4. Calcular variações para cada indicador
-    # for col_name in colunas:
-    #     valor_atual = df_atual.iloc[0].get(col_name)
-    #     valor_anterior = df_anterior.iloc[0].get(col_name)
-
-    #     print(f"[DEBUG] Indicador: {col_name} | Atual: {valor_atual} | Anterior: {valor_anterior}")
-
-    #     variacao = calcular_variacao_percentual(valor_atual, valor_anterior)
-    #     df_resultado[f'Variação {col_name} (%)'] = variacao
 
     print("[OK] Cálculo de variações concluído.")
     return df_resultado
