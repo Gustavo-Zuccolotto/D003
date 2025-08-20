@@ -3,7 +3,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 from datetime import datetime
 import pandas as pd
 
-CREDENTIALS_FILE = "C:/NEO/D003/Integração API Google Sheets/d003-454913-9215de3b3718.json"
+CREDENTIALS_FILE = "/home/apu/NEO/D003/Integração API Google Sheets/d003-454913-9215de3b3718.json"
 SHARED_EMAILS = ['gzt@certi.org.br', 'gko@certi.org.br', 'apu@certi.org.br']
 
 def autenticar_google_sheets():

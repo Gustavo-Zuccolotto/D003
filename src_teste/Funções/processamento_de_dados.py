@@ -162,6 +162,22 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
     # Evita cálculos com divisão 
     denominador_saving_perc = df_processado['valor_liquido'].replace(0, np.nan)
     df_processado['saving_perc'] = (df_processado['saving'] / denominador_saving_perc) * 100
+    df_processado['saving'] = df_processado['saving'].round(2)
+    df_processado['saving_perc'] = df_processado['saving_perc'].round(2)
+
+     # >>> INÍCIO DA ALTERAÇÃO <<<
+    # Condição para verificar a ausência de preço anterior
+    condicao_sem_preco_anterior = df_processado['preco_anterior'] <= 0
+
+    # Converte colunas para 'object' para aceitar o caractere '-'
+    df_processado['saving'] = df_processado['saving'].astype(object)
+    df_processado['saving_perc'] = df_processado['saving_perc'].astype(object)
+
+    # Aplica o caractere '-' onde não há preço anterior
+    df_processado.loc[condicao_sem_preco_anterior, 'saving'] = '-'
+    df_processado.loc[condicao_sem_preco_anterior, 'saving_perc'] = '-'
+    # >>> FIM DA ALTERAÇÃO <<<
+
 
     df_processado = adicionar_data(df_processado, df_original)
 
@@ -173,14 +189,18 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
     for col in final_cols:
         if col not in df_processado.columns: df_processado[col] = np.nan
 
-    return df_processado[final_cols].round(2)
+       # Arredonda apenas colunas numéricas para evitar erros
+    cols_to_round = df_processado[final_cols].select_dtypes(include=np.number).columns.tolist()
+    df_processado[cols_to_round] = df_processado[cols_to_round].round(2)
+
+    return df_processado[final_cols]
 
 
 # --- LÓGICA DE PROCESSAMENTO PARA LOUÇAS ---
 
 def calcular_saving_loucas_vetorizado(df: pd.DataFrame, df_indicadores: pd.DataFrame) -> pd.DataFrame:
-    ipc_china_variacao = df_indicadores.iloc[0].get('IPC China', 0.0) / 100
-    dolar_variacao = df_indicadores.iloc[0].get('Variação Dólar', 0.0) / 100
+    ipc_china_variacao = df_indicadores.iloc[0].get('IPC China', 0.0) 
+    dolar_variacao = df_indicadores.iloc[0].get('Variação Dólar', 0.0) 
 
     ipc_china_variacao = 0.0 if pd.isna(ipc_china_variacao) else ipc_china_variacao
     dolar_variacao = 0.0 if pd.isna(dolar_variacao) else dolar_variacao
@@ -195,6 +215,23 @@ def calcular_saving_loucas_vetorizado(df: pd.DataFrame, df_indicadores: pd.DataF
     df['saving_perc'] = np.where(df['valor_liquido_total'] != 0, (df['saving'] / df['valor_liquido_total']) * 100, 0.0)
 
     df.loc[df['quantidade'] <= 0, ['ref_merc', 'saving', 'saving_perc']] = 0.0
+
+    df['saving'] = df['saving'].round(2)
+    df['saving_perc'] = df['saving_perc'].round(2)
+    
+
+    # >>> INÍCIO DA ALTERAÇÃO <<<
+    # Condição para verificar a ausência de preço anterior
+    condicao_sem_preco_anterior = df['preco_anterior'] <= 0
+
+    # Converte colunas para 'object' para aceitar o caractere '-'
+    df['saving'] = df['saving'].astype(object)
+    df['saving_perc'] = df['saving_perc'].astype(object)
+
+    # Aplica o caractere '-' onde não há preço anterior, mas a quantidade é positiva
+    df.loc[(condicao_sem_preco_anterior) & (df['quantidade'] > 0), 'saving'] = '-'
+    df.loc[(condicao_sem_preco_anterior) & (df['quantidade'] > 0), 'saving_perc'] = '-'
+    # >>> FIM DA ALTERAÇÃO <<<
 
     return df
 
@@ -223,4 +260,8 @@ def processar_loucas_refatorado(df_original: pd.DataFrame, dados_ref_loucas: pd.
     for col in final_cols:
         if col not in df_processado.columns: df_processado[col] = 0
 
-    return df_processado[final_cols].round(2)
+        # Arredonda apenas colunas numéricas para evitar erros
+    cols_to_round = df_processado[final_cols].select_dtypes(include=np.number).columns.tolist()
+    df_processado[cols_to_round] = df_processado[cols_to_round].round(2)
+
+    return df_processado[final_cols]

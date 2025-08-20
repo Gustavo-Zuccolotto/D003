@@ -149,21 +149,40 @@ if main_file:
 # --- 4. EXIBIÇÃO DOS RESULTADOS ---
 if not st.session_state.resultado.empty:
     resultado_df = st.session_state.resultado
+
+    # 1. APLICA O FILTRO NOVAMENTE SOBRE OS DADOS EM MEMÓRIA
+    # Isso garante que a exibição sempre corresponda à seleção atual do filtro
+    resultado_filtrado = resultado_df[resultado_df['centro'].isin(centros_sel)]
+
     st.success("Análise concluída. Confira os resultados abaixo.")
 
-    itens_nao_zero = resultado_df[resultado_df['ref_merc'] != 0]['ref_merc'].count()
-    total_itens = resultado_df['ref_merc'].count()
+    # 2. CALCULA OS KPIs COM BASE NOS DADOS JÁ FILTRADOS
+    if not resultado_filtrado.empty:
+        itens_nao_zero = resultado_filtrado[resultado_filtrado['ref_merc'] != 0]['ref_merc'].count()
+        total_itens = len(resultado_filtrado)
+        total_valor = resultado_filtrado['valor_liquido_total'].sum()
+        total_quantidade = resultado_filtrado['quantidade'].sum()
+        total_saving = pd.to_numeric(resultado_filtrado['saving'], errors='coerce').sum()
+        media_preco = resultado_filtrado['preco_sem_imposto'].mean()
+        indice_confiabilidade = (itens_nao_zero / total_itens) * 100 if total_itens > 0 else 0
+        exibir_kpis(total_valor, total_quantidade, total_saving, media_preco, indice_confiabilidade)
+    else:
+        st.warning("Nenhum dado para exibir com os centros selecionados.")
 
-    total_valor = resultado_df['valor_liquido_total'].sum()
-    total_quantidade = resultado_df['quantidade'].sum()
-    total_saving = resultado_df['saving'].sum()
-    media_preco = resultado_df['preco_sem_imposto'].mean()
-    indice_confiabilidade = (itens_nao_zero/total_itens) * 100
-    exibir_kpis(total_valor, total_quantidade, total_saving, media_preco, indice_confiabilidade)
-    
     st.write("### Resultados Consolidados")
-    resultado_formatado = formatar_dataframe(resultado_df)
-    st.dataframe(resultado_formatado, use_container_width=True, hide_index=True)
+    
+    # 3. CORRIGE O FORMATO DAS COLUNAS PROBLEMÁTICAS ANTES DE EXIBIR
+    # Criamos uma cópia para não alterar os dados originais em memória
+    resultado_para_exibir = resultado_filtrado.copy()
+    
+    # Converte as colunas com números e texto para o tipo string (texto)
+    # Isso resolve o erro 'pyarrow.lib.ArrowInvalid'
+    if 'saving' in resultado_para_exibir.columns:
+        resultado_para_exibir['saving'] = resultado_para_exibir['saving'].astype(str)
+    if 'saving_perc' in resultado_para_exibir.columns:
+        resultado_para_exibir['saving_perc'] = resultado_para_exibir['saving_perc'].astype(str)
+        
+    st.dataframe(resultado_para_exibir, use_container_width=True, hide_index=True)
 
     st.write("---") 
 

@@ -209,7 +209,7 @@ def buscar_selic(mes: int, ano: int):
         ultimo_dia = monthrange(ano, mes)[1]
         data_fim_mes = datetime(ano, mes, ultimo_dia, tzinfo=timezone.utc)
         filtro = ((df['DataInicioVigencia'] <= data_fim_mes) &
-                  (df['DataFimVigencia'].isna() | (data_fim_mes < df['DataFimVigencia'])))
+        (df['DataFimVigencia'].isna() | (data_fim_mes < df['DataFimVigencia'])))
         resultado = df[filtro]
         if not resultado.empty:
             meta_selic = resultado.iloc[0]['MetaSelic']
@@ -225,23 +225,28 @@ def buscar_paladio(mes: int, ano: int):
     options.add_argument("--headless")
     options.add_argument("--disable-gpu")
     options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage") # Opção de compatibilidade para Linux
     options.add_argument("--log-level=3")
 
-    driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
-    wait = WebDriverWait(driver, 10)
-
-    def encontrar_tabela_paladio(tabelas):
-        texto_chave = "Palladium Prices"
-        for tabela in tabelas:
-            linhas = tabela.find_elements(By.TAG_NAME, "tr")
-            for linha in linhas:
-                if any(texto_chave in td.text for td in linha.find_elements(By.TAG_NAME, "td")):
-                    return tabela
-        return None
-
+    driver = None # Inicializa a variável
     try:
+        driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
+        wait = WebDriverWait(driver, 15) # Aumentei o tempo de espera para 15s
+
+        def encontrar_tabela_paladio(tabelas):
+            texto_chave = "Palladium Prices"
+            for tabela in tabelas:
+                linhas = tabela.find_elements(By.TAG_NAME, "tr")
+                for linha in linhas:
+                    if any(texto_chave in td.text for td in linha.find_elements(By.TAG_NAME, "td")):
+                        return tabela
+            return None
+
         driver.get("https://www.mastermeltgroup.com/fix-prices/")
-        wait.until(EC.element_to_be_clickable((By.ID, "historical-prices"))).click()
+
+        # --- AJUSTE 1: CLIQUE COM JAVASCRIPT ---
+        historical_button = wait.until(EC.element_to_be_clickable((By.ID, "historical-prices")))
+        driver.execute_script("arguments[0].click();", historical_button)
 
         input_data = wait.until(EC.presence_of_element_located((By.ID, "dateselect")))
         ultimo_dia = monthrange(ano, mes)[1]
@@ -249,16 +254,14 @@ def buscar_paladio(mes: int, ano: int):
         input_data.clear()
         input_data.send_keys(data_formatada)
 
-        try:
-            tabela_antiga = wait.until(EC.presence_of_element_located(
-                (By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
-        except:
-            tabela_antiga = None
+        tabela_antiga = driver.find_elements(By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")
 
-        wait.until(EC.element_to_be_clickable((By.XPATH, '//input[@value="SELECT"]'))).click()
+        # --- AJUSTE 2: CLIQUE COM JAVASCRIPT ---
+        select_button = wait.until(EC.element_to_be_clickable((By.XPATH, '//input[@value="SELECT"]')))
+        driver.execute_script("arguments[0].click();", select_button)
 
         if tabela_antiga:
-            wait.until(EC.staleness_of(tabela_antiga))
+            wait.until(EC.staleness_of(tabela_antiga[0]))
 
         tabelas = wait.until(EC.presence_of_all_elements_located(
             (By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
@@ -267,12 +270,12 @@ def buscar_paladio(mes: int, ano: int):
 
         valores = []
         if tabela_correta:
-            linhas = tabela_correta.find_elements(By.TAG_NAME, "tr")[1:]  # Ignora cabeçalho
+            linhas = tabela_correta.find_elements(By.TAG_NAME, "tr")[1:]
             for linha in linhas:
                 colunas = linha.find_elements(By.TAG_NAME, "td")
                 if len(colunas) >= 2:
                     texto = colunas[1].text.strip()
-                    texto_limpo = re.sub(r'[^\d.]', '', texto)  # Remove símbolos não numéricos
+                    texto_limpo = re.sub(r'[^\d.]', '', texto)
                     try:
                         valor = float(texto_limpo)
                         valores.append(valor)
@@ -280,15 +283,16 @@ def buscar_paladio(mes: int, ano: int):
                         continue
 
         if valores:
-            return round(sum(valores)/len(valores), 2)
+            return round(sum(valores) / len(valores), 2)
         return None
 
     except Exception as e:
         print(f"Erro ao processar: {e}")
-        return pd.DataFrame()
+        return None # Retorna None em caso de erro
 
     finally:
-        driver.quit()
+        if driver:
+            driver.quit()
 
 def coletar_indicadores(mes_nome_completo: str, ano_input: int):
     """

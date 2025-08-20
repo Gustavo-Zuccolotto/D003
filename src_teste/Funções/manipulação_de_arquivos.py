@@ -51,7 +51,9 @@ def carregar_referencia_itens(ref_file_path: Path):
 
 @st.cache_data
 def carregar_dados_compras_ano_anterior(ano_anterior: int):
-    """Carrega e prepara o arquivo de compras do ano anterior."""
+    """
+    Carrega e prepara o arquivo de compras do ano anterior de forma robusta.
+    """
     base_path = Path("./Compras")
     file_path = base_path / f"Compras_{ano_anterior}.xlsx"
 
@@ -61,14 +63,33 @@ def carregar_dados_compras_ano_anterior(ano_anterior: int):
         xls = pd.ExcelFile(file_path)
         if not xls.sheet_names:
             raise ValueError(f"Nenhuma aba encontrada no arquivo '{file_path.name}'.")
-        dados_compras = pd.read_excel(file_path, sheet_name=xls.sheet_names[0])
+        
+        # --- CORREÇÃO 1: LER A COLUNA 'CÓDIGO' COMO TEXTO ---
+        # O parâmetro dtype={'Código': str} força a leitura correta.
+        dados_compras = pd.read_excel(
+            file_path, 
+            sheet_name=xls.sheet_names[0], 
+            dtype={'Código': str},
+            decimal=','
+        )
+
+        # --- CORREÇÃO 2: REMOVER ESPAÇOS INVISÍVEIS DOS NOMES DAS COLUNAS ---
+        # O comando .str.strip() remove espaços em branco do início e do fim.
+        dados_compras.columns = dados_compras.columns.str.strip()
+        
+        # Agora a verificação de segurança vai funcionar corretamente
         if 'Código' not in dados_compras.columns or 'Preço Médio' not in dados_compras.columns:
-            raise ValueError(f"Colunas 'Código' ou 'Preço Médio' não encontradas em '{file_path.name}'.")
+            raise ValueError(f"Colunas 'Código' ou 'Preço Médio' não encontradas em '{file_path.name}' após a limpeza. Verifique o arquivo.")
+        
+        # O resto da função continua, selecionando e renomeando as colunas limpas
         dados_compras = dados_compras[['Código', 'Preço Médio']].copy().dropna().drop_duplicates(subset=['Código'])
         dados_compras = dados_compras.rename(columns={'Preço Médio': 'preco_anterior'})
+        
         return dados_compras
+        
     except Exception as e:
         raise IOError(f"Erro ao ler o arquivo de compras '{file_path.name}': {str(e)}")
+
     
 # Funções/manipulacao_de_arquivos.py
 
