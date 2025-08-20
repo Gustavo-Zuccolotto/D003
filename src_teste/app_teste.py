@@ -6,37 +6,29 @@ import time
 import gspread 
 from openpyxl import load_workbook
 
+# --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
+
 st.set_page_config(page_title="Saving Docol Consolidado", page_icon="🚽", layout="wide")
 
+# Módulos refatorados: apenas as funções principais são importadas.
 from Funções.processamento_de_dados import processar_itens_refatorado, processar_loucas_refatorado, obter_indicadores
-from Funções.manipulação_de_arquivos import carregar_dados, carregar_inputs_manuais, carregar_referencia_itens,carregar_dados_compras_ano_anterior
-from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores
+from Funções.manipulação_de_arquivos import carregar_dados, carregar_inputs_manuais, carregar_referencia_itens, carregar_dados_compras_ano_anterior, carregar_historico_indicadores, salvar_relatorio_excel_completo
+from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
 
+# Módulos de UI e outros
 from Funções.formatação import formatar_dataframe
 from Componentes.botões import exibir_botao_voltar, criar_botao_padrao
 from Componentes.kpi import exibir_kpis
 from Estilo.customizar_estilos import carregar_estilos
-from Funções.integração_sheets import autenticar_google_sheets, salvar_dados_sheets
-
-def salvar_excel_local(resultado, modo, ano, mes):
-    nome_arquivo = f"Saving_{modo.replace('ç', 'c')}_{ano}.xlsx"
-    aba_nome = mes.lower()
-    caminho_arquivo = Path(nome_arquivo)
-    try:
-        mode = 'a' if caminho_arquivo.exists() else 'w'
-        with pd.ExcelWriter(caminho_arquivo, engine='openpyxl', mode=mode, if_sheet_exists='replace' if mode == 'a' else None) as writer:
-            resultado.to_excel(writer, sheet_name=aba_nome, index=False)
-        st.success(f"Dados salvos com sucesso na aba '{aba_nome}' do arquivo '{nome_arquivo}'!")
-    except PermissionError:
-        st.error("Permissão negada. Verifique se o arquivo Excel não está aberto e tente novamente.")
-    except Exception as e:
-        st.error(f"Erro ao salvar localmente: {e}")
+from Funções.integração_sheets import autenticar_google_sheets, salvar_dados_sheets, salvar_indicadores_sheets
 
 
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
 }
+
+# --- 2. INICIALIZAÇÃO E TELA DE SELEÇÃO ---
 
 if 'modo' not in st.session_state:
     st.session_state.modo = "padrão"
@@ -60,11 +52,14 @@ if st.session_state.modo == "padrão":
             st.rerun()
     st.stop()
 
+# --- 3. TELA PRINCIPAL DA APLICAÇÃO ---
+
 exibir_botao_voltar()
 modo = st.session_state.modo
 titulo = "🚰 Saving de Itens" if modo == 'itens' else "🚽 Saving de Louças"
 st.markdown(f"<h1 class='main-title'>{titulo}</h1>", unsafe_allow_html=True)
 
+# --- INPUTS DO USUÁRIO ---
 with st.container(border=True):
     col_data1, col_data2 = st.columns(2)
     with col_data1:
@@ -73,6 +68,7 @@ with st.container(border=True):
         ano_input = st.number_input("🗓️ Informe o ano", min_value=2020, max_value=2100, value=datetime.now().year)
     main_file = st.file_uploader("📤 Carregue o relatório principal aqui", type=["xlsx", "xls"])
 
+# --- PROCESSAMENTO PRINCIPAL (SÓ OCORRE APÓS CARREGAR ARQUIVO) ---
 if main_file:
     try:
         dados_principais = carregar_dados(main_file)
@@ -91,6 +87,7 @@ if main_file:
 
         try:
             with st.spinner("Carregando arquivos de suporte e indicadores..."):
+                # --- ETAPA DE CARREGAMENTO DE DADOS ---
                 inputs_fixos, inputs_itens = carregar_inputs_manuais(ano_input)
                 compras_ano_anterior = carregar_dados_compras_ano_anterior(ano_input - 1)
                 df_indicadores = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
@@ -98,6 +95,15 @@ if main_file:
                 # Verifica se os indicadores foram carregados corretamente
                 if df_indicadores.empty:
                     raise ValueError("Não foi possível coletar os indicadores econômicos para o período.")
+                
+                # Armazena os indicadores na session state para uso posterior
+                st.session_state.df_indicadores = df_indicadores
+                print(f"=== DEBUG: Indicadores armazenados na session state ===")
+                print(f"Indicadores shape: {df_indicadores.shape}")
+                print(f"Indicadores colunas: {list(df_indicadores.columns)}")
+                print(f"Conteúdo dos indicadores:")
+                print(df_indicadores)
+                print(f"=== FIM DEBUG session state ===")
                 
                 # Exibe avisos retornados pelas funções de backend
                 _, _, msg_aviso = obter_indicadores(df_indicadores)
@@ -111,6 +117,7 @@ if main_file:
 
             with st.spinner("Calculando o Saving... Este processo é otimizado e usa cache."):
                 start_time = time.time()
+                # --- ETAPA DE PROCESSAMENTO ---
                 if modo == 'itens':
                     resultado = processar_itens_refatorado(
                         df_original=dados_filtrados, 
@@ -139,28 +146,114 @@ if main_file:
             st.error(f"Ocorreu um erro inesperado durante o processamento.")
             st.exception(e)
 
+# --- 4. EXIBIÇÃO DOS RESULTADOS ---
 if not st.session_state.resultado.empty:
     resultado_df = st.session_state.resultado
     st.success("Análise concluída. Confira os resultados abaixo.")
-    
+
+    itens_nao_zero = resultado_df[resultado_df['ref_merc'] != 0]['ref_merc'].count()
+    total_itens = resultado_df['ref_merc'].count()
+
     total_valor = resultado_df['valor_liquido_total'].sum()
     total_quantidade = resultado_df['quantidade'].sum()
-    total_saving = resultado_df['preco_sem_imposto'].mean()
-    exibir_kpis(total_valor, total_quantidade, total_saving)
+    total_saving = resultado_df['saving'].sum()
+    media_preco = resultado_df['preco_sem_imposto'].mean()
+    indice_confiabilidade = (itens_nao_zero/total_itens) * 100
+    exibir_kpis(total_valor, total_quantidade, total_saving, media_preco, indice_confiabilidade)
     
     st.write("### Resultados Consolidados")
     resultado_formatado = formatar_dataframe(resultado_df)
     st.dataframe(resultado_formatado, use_container_width=True, hide_index=True)
+
+    st.write("---") 
+
+    if st.button("🔍 Testar Indicadores", help="Testa se os indicadores estão sendo coletados corretamente"):
+        try:
+            df_test = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
+            if not df_test.empty:
+                st.success(f"✅ Indicadores coletados com sucesso! Shape: {df_test.shape}")
+                st.write("Conteúdo dos indicadores:")
+                st.dataframe(df_test)
+            else:
+                st.error("❌ Falha ao coletar indicadores")
+        except Exception as e:
+            st.error(f"❌ Erro ao testar indicadores: {e}")
     
     col1, col2 = st.columns(2)
+    
+    placeholder_mensagens = st.empty()
+
     with col1:
         if criar_botao_padrao("Salvar Local", "📄", "local_button"):
-            salvar_excel_local(resultado_df, modo, ano_input, mes_input_nome)
+            try:
+                with st.spinner("Preparando e salvando relatório completo..."):
+                    # 1. Define os nomes do arquivo e da aba do mês
+                    nome_aba_mes = mes_input_nome.lower()
+                    nome_arquivo_saving = f"Saving_{modo.replace('ç', 'c')}_{ano_input}.xlsx"
+                    caminho_arquivo_saving = Path(nome_arquivo_saving)
+                    
+                    print(f"=== DEBUG INFO ===")
+                    print(f"Arquivo: {nome_arquivo_saving}")
+                    print(f"Aba do mês: {nome_aba_mes}")
+                    print(f"Modo: {modo}")
+                    print(f"Ano: {ano_input}")
+                    
+                    # 2. Carrega o histórico antigo (como antes)
+                    historico_antigo = carregar_historico_indicadores(caminho_arquivo_saving)
+                    print(f"Histórico antigo carregado: {len(historico_antigo)} registros")
+                    if not historico_antigo.empty:
+                        print(f"Colunas do histórico antigo: {list(historico_antigo.columns)}")
+                        print(f"Primeiras linhas do histórico antigo:")
+                        print(historico_antigo.head())
+                    
+                    # 3. Pega os indicadores já coletados durante o processamento
+                    df_indicadores_atuais = st.session_state.df_indicadores
+                    print(f"Indicadores atuais: {len(df_indicadores_atuais)} registros")
+                    if not df_indicadores_atuais.empty:
+                        print(f"Colunas dos indicadores atuais: {list(df_indicadores_atuais.columns)}")
+                        print(f"Conteúdo dos indicadores atuais:")
+                        print(df_indicadores_atuais)
+                    
+                    # 4. Atualiza o histórico com os novos dados (como antes)
+                    historico_atualizado = atualizar_historico_indicadores(historico_antigo, df_indicadores_atuais)
+                    print(f"Histórico atualizado: {len(historico_atualizado)} registros")
+                    if not historico_atualizado.empty:
+                        print(f"Colunas do histórico atualizado: {list(historico_atualizado.columns)}")
+                        print(f"Primeiras linhas do histórico atualizado:")
+                        print(historico_atualizado.head())
+                    
+                    print(f"Salvando resultado com {len(st.session_state.resultado)} linhas")
+                    salvar_relatorio_excel_completo(
+                        caminho_arquivo=caminho_arquivo_saving,
+                        df_resultado_mes=st.session_state.resultado,
+                        nome_aba_mes=nome_aba_mes,
+                        df_historico_indicadores=historico_atualizado
+                    )
+                    print(f"=== SALVAMENTO CONCLUÍDO ===")
+                
+                # Envia a mensagem de sucesso para o placeholder
+                placeholder_mensagens.success(f"Relatório e indicadores salvos com sucesso em '{nome_arquivo_saving}'!")
+
+            except (PermissionError, IOError, ValueError) as e:
+                placeholder_mensagens.error(f"Erro ao salvar: {e}")
+            except Exception as e:
+                placeholder_mensagens.error("Ocorreu um erro inesperado ao salvar.")
+                st.exception(e)
     with col2:
         if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
-            df_indicadores_atuais = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
-            salvar_dados_sheets(planilha, modo, resultado_df)
-            st.success("Dados enviados para o Google Sheets!")
+            try:
+                # Salva os dados de saving
+                salvar_dados_sheets(planilha, modo, resultado_df)
+                
+                # Salva os indicadores econômicos se disponíveis
+                df_indicadores_atuais = getattr(st.session_state, 'df_indicadores', None)
+                if df_indicadores_atuais is not None and not df_indicadores_atuais.empty:
+                    salvar_indicadores_sheets(planilha, df_indicadores_atuais)
+                    st.success("Dados e indicadores econômicos enviados para o Google Sheets!")
+                else:
+                    st.success("Dados enviados para o Google Sheets!")
+            except Exception as e:
+                st.error(f"Erro ao salvar no Google Sheets: {e}")
 else:
     if main_file:
         st.info("Clique no botão 'Processar Saving' para iniciar a análise.")

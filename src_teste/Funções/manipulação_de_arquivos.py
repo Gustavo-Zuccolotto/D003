@@ -69,3 +69,73 @@ def carregar_dados_compras_ano_anterior(ano_anterior: int):
         return dados_compras
     except Exception as e:
         raise IOError(f"Erro ao ler o arquivo de compras '{file_path.name}': {str(e)}")
+    
+# Funções/manipulacao_de_arquivos.py
+
+@st.cache_data
+def carregar_historico_indicadores(caminho_arquivo: Path):
+    """
+    Carrega o histórico de indicadores da aba 'indicadores' de um arquivo Excel.
+    Retorna DataFrame vazio se não existir.
+    """
+    if not caminho_arquivo.exists():
+        print("Arquivo não existe, retornando DataFrame vazio")
+        return pd.DataFrame()
+    
+    try:
+        with pd.ExcelFile(caminho_arquivo) as xls:
+            if "indicadores" in xls.sheet_names:
+                df = pd.read_excel(xls, sheet_name="indicadores")
+                print(f"Caminho do arquivo: {caminho_arquivo}")
+                print("Print do histórico de indicadores")
+                print(df)
+                print(f"Histórico carregado: {len(df)} registros")
+                return df
+            else:
+                print("Aba 'indicadores' não encontrada")
+                return pd.DataFrame()
+    except Exception as e:
+        print(f"Erro ao ler histórico: {e}")
+        return pd.DataFrame()
+
+def salvar_relatorio_excel_completo(
+    caminho_arquivo: Path, 
+    df_resultado_mes: pd.DataFrame, 
+    nome_aba_mes: str,
+    df_historico_indicadores: pd.DataFrame
+):
+    """
+    Salva tanto o resultado do mês quanto o histórico de indicadores no mesmo arquivo Excel.
+    Abordagem simples: lê o arquivo existente, adiciona novos dados, salva tudo de volta.
+    """
+    print(f"=== SALVANDO RELATÓRIO ===")
+    print(f"Arquivo: {caminho_arquivo}")
+    print(f"Resultado mês: {len(df_resultado_mes)} linhas")
+    print(f"Indicadores: {len(df_historico_indicadores)} linhas")
+    
+    try:
+        # 1. Lê o arquivo existente se ele existir
+        dados_existentes = {}
+        if caminho_arquivo.exists():
+            print("Lendo arquivo existente...")
+            with pd.ExcelFile(caminho_arquivo) as xls:
+                for sheet_name in xls.sheet_names:
+                    dados_existentes[sheet_name] = pd.read_excel(xls, sheet_name=sheet_name)
+            print(f"Abas encontradas: {list(dados_existentes.keys())}")
+        
+        # 2. Adiciona/atualiza os novos dados
+        dados_existentes[nome_aba_mes] = df_resultado_mes
+        dados_existentes['indicadores'] = df_historico_indicadores
+        
+        # 3. Salva tudo de volta
+        print("Salvando arquivo...")
+        with pd.ExcelWriter(caminho_arquivo, engine='openpyxl') as writer:
+            for sheet_name, df in dados_existentes.items():
+                print(f"Salvando aba '{sheet_name}' com {len(df)} linhas")
+                df.to_excel(writer, sheet_name=sheet_name, index=False)
+        
+        print("✅ Arquivo salvo com sucesso!")
+        
+    except Exception as e:
+        print(f"❌ ERRO: {e}")
+        raise IOError(f"Erro ao salvar: {e}")

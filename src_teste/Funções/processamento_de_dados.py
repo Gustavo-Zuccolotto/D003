@@ -127,6 +127,7 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
 
 @st.cache_data
 def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, referencia, inputs_itens, compras_itens, mes_input, ano_input):
+    print(df_indicadores.head())
     # Define quais são os prefixos a serem buscados na planilha do Relatório Mensal
     df_processado = preparar_df_base(df_original, prefixos_material=('10', '11'))
     # Busca os indicadores necessários, mês do relatório e o anterior

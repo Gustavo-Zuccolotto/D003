@@ -439,3 +439,35 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
 
     print("[OK] Cálculo de variações concluído.")
     return df_resultado
+
+def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicadores: pd.DataFrame) -> pd.DataFrame:
+    """
+    Combina o histórico de indicadores com os novos dados coletados.
+    Abordagem simples: concatena, remove duplicatas, ordena.
+    """
+    print(f"=== ATUALIZANDO HISTÓRICO ===")
+    print(f"Histórico antigo: {len(df_historico)} registros")
+    print(f"Novos indicadores: {len(df_novos_indicadores)} registros")
+    
+    # Se não há histórico, retorna só os novos
+    if df_historico.empty:
+        print("Histórico vazio, retornando novos dados")
+        return df_novos_indicadores.copy()
+    
+    # Concatena tudo
+    df_completo = pd.concat([df_historico, df_novos_indicadores], ignore_index=True)
+    print(f"Após concatenação: {len(df_completo)} registros")
+    
+    # Remove duplicatas (mantém o mais recente)
+    df_completo = df_completo.drop_duplicates(subset=["Ano", "Mês"], keep='last')
+    print(f"Após remoção de duplicatas: {len(df_completo)} registros")
+    
+    # Ordena por ano e mês
+    meses_ordem = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
+                   "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+    df_completo['mes_num'] = df_completo['Mês'].map(meses_ordem)
+    df_completo = df_completo.sort_values(by=["Ano", "mes_num"])
+    df_completo = df_completo.drop('mes_num', axis=1)
+    
+    print(f"✅ Histórico atualizado: {len(df_completo)} registros")
+    return df_completo
