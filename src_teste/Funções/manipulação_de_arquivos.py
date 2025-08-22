@@ -126,37 +126,72 @@ def salvar_relatorio_excel_completo(
     df_historico_indicadores: pd.DataFrame
 ):
     """
-    Salva tanto o resultado do mês quanto o histórico de indicadores no mesmo arquivo Excel.
-    Abordagem simples: lê o arquivo existente, adiciona novos dados, salva tudo de volta.
+    Salva o relatório completo em Excel, gerenciando a aba do mês, 
+    a aba de indicadores e uma nova aba 'historico' com os resultados de saving consolidados.
     """
-    print(f"=== SALVANDO RELATÓRIO ===")
-    print(f"Arquivo: {caminho_arquivo}")
-    print(f"Resultado mês: {len(df_resultado_mes)} linhas")
-    print(f"Indicadores: {len(df_historico_indicadores)} linhas")
+    print("=== INICIANDO SALVAMENTO COM HISTÓRICO ===")
     
     try:
-        # 1. Lê o arquivo existente se ele existir
+        # 1. LÊ O ARQUIVO EXISTENTE PARA PRESERVAR OUTRAS ABAS
         dados_existentes = {}
         if caminho_arquivo.exists():
-            print("Lendo arquivo existente...")
+            print(f"Lendo arquivo existente: {caminho_arquivo}")
             with pd.ExcelFile(caminho_arquivo) as xls:
                 for sheet_name in xls.sheet_names:
-                    dados_existentes[sheet_name] = pd.read_excel(xls, sheet_name=sheet_name)
-            print(f"Abas encontradas: {list(dados_existentes.keys())}")
+                    # Evita erro de parsing se a data já estiver formatada
+                    try:
+                        dados_existentes[sheet_name] = pd.read_excel(xls, sheet_name=sheet_name)
+                    except ValueError:
+                        dados_existentes[sheet_name] = pd.read_excel(xls, sheet_name=sheet_name, engine='openpyxl')
         
-        # 2. Adiciona/atualiza os novos dados
+        # 2. ATUALIZA A ABA ESPECÍFICA DO MÊS (COMPORTAMENTO PADRÃO)
         dados_existentes[nome_aba_mes] = df_resultado_mes
+        
+        # 3. ATUALIZA A ABA DE INDICADORES (COMPORTAMENTO PADRÃO)
         dados_existentes['indicadores'] = df_historico_indicadores
         
-        # 3. Salva tudo de volta
-        print("Salvando arquivo...")
-        with pd.ExcelWriter(caminho_arquivo, engine='openpyxl') as writer:
-            for sheet_name, df in dados_existentes.items():
-                print(f"Salvando aba '{sheet_name}' com {len(df)} linhas")
-                df.to_excel(writer, sheet_name=sheet_name, index=False)
+        # --- 4. LÓGICA NOVA: CRIAR E ATUALIZAR A ABA 'historico' ---
+        print("Atualizando a aba 'historico' de saving...")
+        
+        # Pega o histórico de saving que já existe ou cria um DataFrame vazio
+        df_historico_saving = dados_existentes.get('historico', pd.DataFrame())
+        
+        # Garante que as colunas de data sejam do tipo datetime para comparação
+        df_resultado_mes_copy = df_resultado_mes.copy()
+        df_resultado_mes_copy['data'] = pd.to_datetime(df_resultado_mes_copy['data'])
+        if not df_historico_saving.empty and 'data' in df_historico_saving.columns:
+            df_historico_saving['data'] = pd.to_datetime(df_historico_saving['data'], errors='coerce')
+            df_historico_saving.dropna(subset=['data'], inplace=True) # Remove linhas onde a data é inválida
+
+        # Identifica o período (Ano-Mês) dos novos dados a serem adicionados
+        if not df_resultado_mes_copy.empty:
+            periodo_atual = df_resultado_mes_copy['data'].iloc[0].to_period('M')
+            print(f"Período atual a ser atualizado: {periodo_atual}")
+
+            # REMOVE os dados do mesmo período do histórico antigo para evitar duplicatas
+            if not df_historico_saving.empty:
+                registros_antigos = len(df_historico_saving)
+                df_historico_saving = df_historico_saving[df_historico_saving['data'].dt.to_period('M') != periodo_atual]
+                print(f"Removidos {registros_antigos - len(df_historico_saving)} registros antigos do período {periodo_atual}.")
+        
+        # COMBINA o histórico antigo (já limpo) com os novos dados do mês
+        df_historico_final = pd.concat([df_historico_saving, df_resultado_mes_copy], ignore_index=True)
+        
+        # ORDENA o DataFrame final pela coluna 'data' em ordem cronológica
+        df_historico_final = df_historico_final.sort_values(by='data', ascending=True)
+        print(f"Histórico de saving finalizado com {len(df_historico_final)} registros.")
+
+        # Coloca o histórico de saving atualizado de volta no dicionário para salvar
+        dados_existentes['historico'] = df_historico_final
+        
+        # 5. SALVA TODAS AS ABAS DE VOLTA NO ARQUIVO EXCEL
+        print("Salvando todas as abas no arquivo Excel...")
+        with pd.ExcelWriter(caminho_arquivo, engine='openpyxl', datetime_format='YYYY-MM-DD') as writer:
+            for sheet_name, df_sheet in dados_existentes.items():
+                df_sheet.to_excel(writer, sheet_name=sheet_name, index=False)
         
         print("✅ Arquivo salvo com sucesso!")
         
     except Exception as e:
-        print(f"❌ ERRO: {e}")
-        raise IOError(f"Erro ao salvar: {e}")
+        print(f"❌ ERRO ao salvar relatório com histórico: {e}")
+        raise IOError(f"Erro ao salvar o relatório completo: {e}")
