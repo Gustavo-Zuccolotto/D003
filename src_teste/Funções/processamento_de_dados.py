@@ -127,9 +127,10 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
 
 @st.cache_data
 def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, referencia, inputs_itens, compras_itens, mes_input, ano_input):
-    print(df_indicadores.head())
     # Define quais são os prefixos a serem buscados na planilha do Relatório Mensal
     df_processado = preparar_df_base(df_original, prefixos_material=('10', '11'))
+    # Guarda baseline para checagem de explosão de linhas após merges
+    df_processado_baseline = df_processado.copy()
     # Busca os indicadores necessários, mês do relatório e o anterior
     ind_atual, ind_anterior, _ = obter_indicadores(df_indicadores)
     # Normaliza a coluna código para conseguir fazer o merge e ter o match de informações
@@ -146,11 +147,29 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
         st.error(f"Coluna '{col_mes_dinamica}' não encontrada no arquivo de Inputs Manuais. Colunas disponíveis: {list(inputs_itens.columns)}")
         return pd.DataFrame()
     
-    inputs_selecionados = inputs_itens[['codigo', 'numero_dias', 'mercado_perc', col_mes_dinamica]].rename(columns={col_mes_dinamica: 'valor_mes'})
+    inputs_selecionados = (
+        inputs_itens[['codigo', 'numero_dias', 'mercado_perc', col_mes_dinamica]]
+            .rename(columns={col_mes_dinamica: 'valor_mes'})
+            .drop_duplicates(subset=['codigo'], keep='first')
+    )
+    # Deduplica tabelas de lookup para evitar merges muitos-para-muitos
+    compras_dedup = compras_itens[['codigo', 'preco_anterior']].drop_duplicates(subset=['codigo'], keep='first')
+    referencia_dedup = referencia[['codigo', 'indexador', 'principaismp']].drop_duplicates(subset=['codigo'], keep='first')
     # Faz um merge entre as colunas necessárias de Inputs_Manuais (aba Itens) com o df_processado
-    df_processado = df_processado.merge(inputs_selecionados, on="codigo", how="left").merge(
-        compras_itens[['codigo', 'preco_anterior']], on="codigo", how="left").merge(
-            referencia[['codigo', 'indexador', 'principaismp']], on="codigo", how="left")
+    dupes_inputs = inputs_itens['codigo'].duplicated(keep=False).sum()
+    dupes_compras = compras_itens['codigo'].duplicated(keep=False).sum()
+    dupes_ref = referencia['codigo'].duplicated(keep=False).sum()
+    print(f"[DEBUG] Duplicates by codigo -> inputs_itens: {dupes_inputs}, compras_itens: {dupes_compras}, referencia: {dupes_ref}")
+    
+    df_processado = (
+        df_processado
+            .merge(inputs_selecionados, on="codigo", how="left")
+            .merge(compras_dedup, on="codigo", how="left")
+            .merge(referencia_dedup, on="codigo", how="left")
+    )
+    # Checagem de explosão de linhas pós-merge
+    if len(df_processado) > len(df_processado_baseline) * 1.05:
+        print(f"[WARN] Linhas pularam de {len(df_processado_baseline)} para {len(df_processado)} após merges. Verifique duplicados nos joins.")
     # Faz a requisição para o cálculo de ref_merc
     df_processado = calcular_ref_mercado_vetorizado(df_processado, ind_atual, ind_anterior, inputs_fixos)
     # Garante que ref_merc, quantidade e valor_liquido sejam numéricos para efetuar os cálculos de saving

@@ -14,6 +14,9 @@ st.set_page_config(page_title="Saving Docol Consolidado", page_icon="🚽", layo
 from Funções.processamento_de_dados import processar_itens_refatorado, processar_loucas_refatorado, obter_indicadores
 from Funções.manipulação_de_arquivos import carregar_dados, carregar_inputs_manuais, carregar_referencia_itens, carregar_dados_compras_ano_anterior, carregar_historico_indicadores, salvar_relatorio_excel_completo
 from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
+from Funções.historico import carregar_historico_saving, ultimo_periodo
+from Funções.metricas_historico import (serie_saving_mensal,kpis_consolidados, top10_maiores_saving_perc, 
+                                        top10_menores_saving_perc, metricas_centros)
 
 # Módulos de UI e outros
 from Funções.formatação import formatar_dataframe
@@ -27,7 +30,9 @@ MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
 }
-
+LOGO_DOCOL = "https://docol65anos.com.br/temp/logo-docol.png"
+LOGO_NEO = "https://i.postimg.cc/bwbpYm6d/logo-removebg-preview.png" #Logo NEO EMPRESARIAL
+# LOGO_NEO_2 = "https://i.postimg.cc/RCnPD2q3/Logo-NEO-removebg-preview-1.png" # Logo símbolo NEO
 # --- 2. INICIALIZAÇÃO E TELA DE SELEÇÃO ---
 
 if 'modo' not in st.session_state:
@@ -50,14 +55,44 @@ if st.session_state.modo == "padrão":
         if criar_botao_padrao("Saving de Louças", "🚽", "loucas_button"):
             st.session_state.modo = 'louças'
             st.rerun()
+    st.markdown(f"""
+        <div style="display: flex; justify-content: center; align-items: center; gap: 35px; margin-top: 80px;">
+            <img src="{LOGO_DOCOL}" style="height: 70px;">
+            <img src="{LOGO_NEO}" style="height: 70px;">
+        </div>
+    """, unsafe_allow_html=True)
     st.stop()
 
 # --- 3. TELA PRINCIPAL DA APLICAÇÃO ---
-
-exibir_botao_voltar()
+st.markdown(
+    f"""
+    <style>
+        /* Seleciona o container principal do header */
+        div[data-testid="stToolbar"] {{
+            /* Adiciona as duas imagens como fundo */
+            background-image: url("{LOGO_DOCOL}"), url("{LOGO_NEO}");
+            
+            /* Impede que as imagens se repitam */
+            background-repeat: no-repeat;
+            
+            /* Posiciona as imagens: a primeira a 10px da esquerda, a segunda a 80px da esquerda */
+            background-position: left 10px center, left 100px center;
+            
+            /* Define o tamanho das imagens de fundo */
+            background-size: 80px, 80px; /* Tamanho da LOGO_NEO, Tamanho da LOGO_DOCOL */
+            
+            /* CRÍTICO: Adiciona um padding à esquerda para não sobrepor o conteúdo original do header */
+            padding-left: 150px !important;
+        }}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 modo = st.session_state.modo
 titulo = "🚰 Saving de Itens" if modo == 'itens' else "🚽 Saving de Louças"
+exibir_botao_voltar()
 st.markdown(f"<h1 class='main-title'>{titulo}</h1>", unsafe_allow_html=True)
+
 
 # --- INPUTS DO USUÁRIO ---
 with st.container(border=True):
@@ -252,6 +287,9 @@ if not st.session_state.resultado.empty:
                 
                 # Envia a mensagem de sucesso para o placeholder
                 placeholder_mensagens.success(f"Relatório e indicadores salvos com sucesso em '{nome_arquivo_saving}'!")
+                
+                # Armazena o caminho do arquivo salvo para o dashboard
+                st.session_state.arquivo_salvo = caminho_arquivo_saving
 
             except (PermissionError, IOError, ValueError) as e:
                 placeholder_mensagens.error(f"Erro ao salvar: {e}")
@@ -272,7 +310,94 @@ if not st.session_state.resultado.empty:
                 else:
                     st.success("Dados enviados para o Google Sheets!")
             except Exception as e:
-                st.error(f"Erro ao salvar no Google Sheets: {e}")
+                 st.error(f"Erro ao salvar no Google Sheets: {e}")
+
+# --- SEÇÃO: Dashboard Histórico (Independente) ---
+if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo:
+    st.write("---")
+    st.write("### Dashboard Histórico")
+    df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
+    if df_hist.empty:
+        st.info("Nenhum histórico encontrado ainda.")
+    else:
+        periodo_max = ultimo_periodo(df_hist)
+        
+        # TOP ROW: 5 colunas - Gráfico (1-2) + KPIs (3-4) + vazio (5)
+        col1, col2, col3, col4, col5 = st.columns(5)
+        
+        with col1:
+            st.write("**Evolução do Saving Mensal**")
+            serie = serie_saving_mensal(df_hist)
+            if not serie.empty:
+                st.line_chart(serie)
+            else:
+                st.info("Sem dados para o gráfico.")
+        
+        with col2:
+            # Continuação do gráfico (vazio para manter proporção)
+            st.write("")
+        
+        with col3:
+            kpis = kpis_consolidados(df_hist, periodo_max)
+            
+            # Formatação dos valores
+            import locale
+            try:
+                locale.setlocale(locale.LC_ALL, 'pt_BR.UTF-8')
+            except:
+                locale.setlocale(locale.LC_ALL, 'Portuguese_Brazil.1252')
+            
+            valor_f = locale.format_string('%.2f', kpis['valor_total_consolidado'], grouping=True)
+            qtd_f = locale.format_string('%d', kpis['quantidade_total'], grouping=True)
+            
+            st.metric("Valor Total Consolidado", f"R$ {valor_f}")
+            st.metric("Quantidade Total", qtd_f)
+        
+        with col4:
+            saving_f = locale.format_string('%.2f', kpis['valor_total_saving'], grouping=True)
+            preco_f = locale.format_string('%.2f', kpis['preco_medio_global'], grouping=True)
+            
+            
+            st.metric("Valor Total Saving", f"R$ {saving_f}")
+            st.metric("Preço Médio Global", f"R$ {preco_f}")
+            
+        
+        with col5:
+            conf_f = locale.format_string('%.1f', kpis['indice_confiabilidade'], grouping=True)
+            perc_f = locale.format_string('%.2f', kpis['media_saving_perc'], grouping=True)
+
+            st.metric("Índice Confiabilidade", f"{conf_f}%")
+            st.metric("Média Saving %", f"{perc_f}%")
+        
+        # MIDDLE ROW: 2 colunas - Top highest, Top lowest
+        st.write("---")
+        col_mid1, col_mid2 = st.columns(2)
+        
+        with col_mid1:
+            st.write("**Top 10 Maiores Saving %**")
+            top_maiores_perc = top10_maiores_saving_perc(df_hist, periodo_max)
+            if not top_maiores_perc.empty:
+                st.dataframe(top_maiores_perc, use_container_width=True, hide_index=True)
+            else:
+                st.info("Sem dados de saving percentual.")
+        
+        with col_mid2:
+            st.write("**Top 10 Menores Saving %**")
+            top_menores_perc = top10_menores_saving_perc(df_hist, periodo_max)
+            if not top_menores_perc.empty:
+                st.dataframe(top_menores_perc, use_container_width=True, hide_index=True)
+            else:
+                st.info("Sem dados de saving percentual.")
+        
+        # BOTTOM ROW: 1 coluna - Métricas por Centro (todos os centros)
+        st.write("---")
+        st.write("**Métricas por Centro**")
+        metricas_centro = metricas_centros(df_hist, periodo_max)
+        if not metricas_centro.empty:
+            st.dataframe(metricas_centro, use_container_width=True, hide_index=True)
+        else:
+            st.info("Sem dados de centro.")
+
 else:
     if main_file:
         st.info("Clique no botão 'Processar Saving' para iniciar a análise.")
