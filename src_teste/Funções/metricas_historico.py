@@ -69,14 +69,18 @@ def kpis_consolidados(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> dic
     total_itens = df_mes['item_id'].nunique()
     indice_confiabilidade = (itens_com_ref / total_itens * 100) if total_itens > 0 else 0
     
-    # Média do saving percentual
-    df_saving_perc = df_mes.dropna(subset=['saving_perc'])
-    if 'saving_perc' in df_saving_perc.columns:
-        # Converte para numérico, ignorando valores não numéricos
-        saving_perc_numeric = pd.to_numeric(df_saving_perc['saving_perc'], errors='coerce')
-        media_saving_perc = saving_perc_numeric.mean() if not saving_perc_numeric.empty else 0
-    else:
-        media_saving_perc = 0
+    df_mes['saving_perc'] = pd.to_numeric(df_mes['saving_perc'], errors='coerce')
+
+    # 2. Calculate the mean, ignoring any NaN values automatically.
+    media_saving_perc = df_mes['saving_perc'].mean()
+
+    # If the result is NaN (e.g., the column was empty), set it to 0.
+    media_saving_perc = 0 if pd.isna(media_saving_perc) else media_saving_perc
+
+    # 3. Count items with and without saving.
+    # The boolean conditions correctly handle NaN values (they are treated as False).
+    itens_com_saving = (df_mes['saving_perc'] > 0).sum()
+    itens_sem_saving = (df_mes['saving_perc'] <= 0).sum()
     
     return {
         'valor_total_consolidado': valor_total_consolidado,
@@ -84,7 +88,9 @@ def kpis_consolidados(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> dic
         'indice_confiabilidade': indice_confiabilidade,
         'quantidade_total': quantidade_total,
         'preco_medio_global': preco_medio_global,
-        'media_saving_perc': media_saving_perc
+        'media_saving_perc': media_saving_perc,
+        'itens_com_saving': itens_com_saving,
+        'itens_sem_saving': itens_sem_saving
     }
 
 def top10_maiores_saving_perc(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> pd.DataFrame:
@@ -141,5 +147,13 @@ def metricas_centros(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> pd.D
         'quantidade': 'sum'
     }).reset_index()
     
-    metricas.columns = ['Centro', 'Qtd Itens', 'Saving Total', 'Valor Total', 'Quantidade Total']
-    return metricas.sort_values('Saving Total', ascending=False)
+    metricas.columns = ['Centro', 'Qtd Itens', 'Saving Total', 'Valor Consolidado', 'Quantidade Total']
+    
+    # 2. Convert 'Centro' to numeric to ensure correct sorting
+    metricas['Centro'] = pd.to_numeric(metricas['Centro'], errors='coerce')
+    
+    # 3. Now, sort the DataFrame by the 'Centro' column
+    # The 'inplace=True' argument modifies the DataFrame directly
+    metricas.sort_values('Centro', ascending=True, inplace=True)
+    
+    return metricas

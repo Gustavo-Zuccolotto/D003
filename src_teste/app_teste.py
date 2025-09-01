@@ -17,6 +17,7 @@ from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indica
 from Funções.historico import carregar_historico_saving, ultimo_periodo
 from Funções.metricas_historico import (serie_saving_mensal,kpis_consolidados, top10_maiores_saving_perc, 
                                         top10_menores_saving_perc, metricas_centros)
+from Funções.pdf import gerar_pdf_dashboard
 
 # Módulos de UI e outros
 from Funções.formatação import formatar_dataframe
@@ -31,9 +32,7 @@ MESES_MAP = {
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
 }
 LOGO_DOCOL = "https://docol65anos.com.br/temp/logo-docol.png"
-LOGO_NEO = "https://i.postimg.cc/bwbpYm6d/logo-removebg-preview.png" #Logo NEO EMPRESARIAL
-# LOGO_NEO_2 = "https://i.postimg.cc/RCnPD2q3/Logo-NEO-removebg-preview-1.png" # Logo símbolo NEO
-# --- 2. INICIALIZAÇÃO E TELA DE SELEÇÃO ---
+LOGO_NEO = "https://i.postimg.cc/bwbpYm6d/logo-removebg-preview.png" 
 
 if 'modo' not in st.session_state:
     st.session_state.modo = "padrão"
@@ -233,7 +232,7 @@ if not st.session_state.resultado.empty:
         except Exception as e:
             st.error(f"❌ Erro ao testar indicadores: {e}")
     
-    col1, col2 = st.columns(2)
+    col1, col2, col3 = st.columns(3)
     
     placeholder_mensagens = st.empty()
 
@@ -272,9 +271,42 @@ if not st.session_state.resultado.empty:
                     historico_atualizado = atualizar_historico_indicadores(historico_antigo, df_indicadores_atuais)
                     print(f"Histórico atualizado: {len(historico_atualizado)} registros")
                     if not historico_atualizado.empty:
-                        print(f"Colunas do histórico atualizado: {list(historico_atualizado.columns)}")
-                        print(f"Primeiras linhas do histórico atualizado:")
-                        print(historico_atualizado.head())
+                        month_map = {'jan': 'Jan', 'fev': 'Feb', 'mar': 'Mar', 'abr': 'Apr', 
+                                     'mai': 'May', 'jun': 'Jun', 'jul': 'Jul', 'ago': 'Aug', 
+                                     'set': 'Sep', 'out': 'Oct', 'nov': 'Nov', 'dez': 'Dec'}
+                        meses_traduzidos = historico_atualizado['Mês'].str.lower().replace(month_map)
+
+    # 3. Convert the TRANSLATED column to datetime
+                        meses_formatados = pd.to_datetime(meses_traduzidos, errors='coerce').dt.strftime('%b/%y')
+                        if len(meses_formatados) >= 2:
+        # If we have at least two months, create the title with both
+                            mes_atual, mes_anterior = meses_formatados.iloc[-1], meses_formatados.iloc[-2]
+                            titulo_indicadores = f"Variação {mes_atual}-{mes_anterior} Indicadores"
+                        elif len(meses_formatados) == 1:
+        # If we only have one month, the title just shows that month
+                            mes_atual = meses_formatados.iloc[-1]
+                            titulo_indicadores = f"Indicadores de {mes_atual}"
+                        else:
+        # Fallback if no months are found
+                            titulo_indicadores = "Variação Mensal Indicadores"
+        
+                        st.session_state.titulo_indicadores = titulo_indicadores
+
+    # --- PERCENTAGE FORMATTING LOGIC ---
+                        cols_indicadores = [col for col in historico_atualizado.columns if col.startswith('Variação') or col.startswith('SMM')]
+                        df_variacao_para_pdf = historico_atualizado[cols_indicadores].tail(1).copy()
+
+    # Format numeric columns as percentage strings
+                        for col in df_variacao_para_pdf.columns:
+                            if col != 'Mês':
+                                df_variacao_para_pdf[col] = pd.to_numeric(df_variacao_para_pdf[col], errors='coerce').apply(
+                                    lambda x: f'{x:.2f}%' if pd.notna(x) else '-'
+                                )
+                    
+                    # Armazena no session_state para uso posterior
+                        st.session_state.df_variacao = df_variacao_para_pdf
+                        print("DataFrame de variação dos indicadores capturado para o PDF.")
+                        print(st.session_state.df_variacao)
                     
                     print(f"Salvando resultado com {len(st.session_state.resultado)} linhas")
                     salvar_relatorio_excel_completo(
@@ -315,8 +347,65 @@ if not st.session_state.resultado.empty:
 # --- SEÇÃO: Dashboard Histórico (Independente) ---
 if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo:
     st.write("---")
-    st.write("### Dashboard Histórico")
-    df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
+    # Use um container para o cabeçalho e o botão
+    header_container = st.container()
+    with header_container:
+        dash_col1, dash_col2 = st.columns([3, 1]) # Coluna do título e do botão
+        with dash_col1:
+            st.write("### Dashboard Histórico")
+        
+        # --- BOTÃO DE PDF FICA AQUI ---
+        with dash_col2:
+    # Coleta todos os dados necessários para o PDF
+            df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
+            if not df_hist.empty:
+                periodo_max = ultimo_periodo(df_hist)
+                serie = serie_saving_mensal(df_hist)
+                kpis = kpis_consolidados(df_hist, periodo_max)
+
+                top_maiores_perc = top10_maiores_saving_perc(df_hist, periodo_max)
+                top_menores_perc = top10_menores_saving_perc(df_hist, periodo_max)
+                metricas_centro = metricas_centros(df_hist, periodo_max)
+
+        # --- TRECHO MODIFICADO: Recuperar dados do session_state ---
+        # Usamos .get() com um default para evitar erros caso o botão "Salvar" não tenha sido clicado
+                titulo_indicadores = st.session_state.get('titulo_indicadores', 'Variação Mensal Indicadores')
+
+                df_variacao_horizontal = st.session_state.get('df_variacao', pd.DataFrame())
+
+                if periodo_max:
+                    report_date_str = periodo_max.strftime('%B de %Y').capitalize() # e.g., "Agosto de 2025"
+                else:
+                    report_date_str = "" # Fallback if no date is found
+    # 2. Transpose it to make it vertical
+                if not df_variacao_horizontal.empty:
+        # .T swaps rows and columns
+                    df_variacao_vertical = df_variacao_horizontal.T.reset_index()
+        # Rename the new columns
+                    df_variacao_vertical.columns = ['Indicador', 'Variação']
+                else:
+        # Create an empty frame with correct columns if no data exists
+                    df_variacao_vertical = pd.DataFrame(columns=['Indicador', 'Variação'])
+
+    # 3. Pass the NEW vertical DataFrame to the PDF function
+                pdf_bytes = gerar_pdf_dashboard(
+                    kpis=kpis,
+                    serie_grafico=serie,
+                    df_top_maiores=top_maiores_perc,
+                    df_top_menores=top_menores_perc,
+                    df_variacao=df_variacao_vertical, # Pass the new transposed version!
+                    df_metricas_centro=metricas_centro,
+                    report_date=report_date_str # New argument
+                )
+
+        # Oferece o botão de download
+                st.download_button(
+                    label="Baixar PDF",
+                    data=pdf_bytes,
+                    file_name=f"Relatório_Saving_{modo.replace('ç', 'c')}_{mes_input_nome}_{ano_input}.pdf",
+                    mime="application/pdf"
+                )
+
     if df_hist.empty:
         st.info("Nenhum histórico encontrado ainda.")
     else:
