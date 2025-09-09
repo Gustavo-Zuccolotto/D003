@@ -104,7 +104,7 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
     # Aplica a condição da existência de Principais MP para fazer a diferenciação no cálculo de ref_merc
     condicao_tem_mp = df['principaismp'].notna() & (df['principaismp'] != "")
 
-    variacao_map = {idx.replace('Variação ', ''): val / 100.0 for idx, val in ind_atual.items() if isinstance(idx, str) and idx.startswith('Variação ') and pd.notna(val)} 
+    variacao_map = {idx.replace('Variação ', ''): val for idx, val in ind_atual.items() if isinstance(idx, str) and idx.startswith('Variação ') and pd.notna(val)} 
     variacao_aplicada = df['indexador'].map(variacao_map).fillna(0)
     # Cálculo de ref_merc em casos de que não há Principais MP
     ref_merc_sem_mp = df['preco_anterior'] * (1 + variacao_aplicada)
@@ -119,7 +119,7 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
     taxa_composta = (1 + tbf_decimal) ** fator_tempo - 1
     taxa_financeira_valor = (mp_anterior + perda_fusao_valor + mdo) * taxa_composta
     # Cálculo de ref_merc em casos de que há Principais MP
-    ref_merc_com_mp = (mp_atual + frete + taxa_financeira_valor + mdo + perda_fusao_valor) * (df['mercado_perc'] / 100.0)
+    ref_merc_com_mp = (mp_atual + frete + taxa_financeira_valor + mdo + perda_fusao_valor) * (df['mercado_perc'])
     # Define qual método de cálculo vai ser utilizado e retorna a coluna calculada
     df['ref_merc'] = np.where(condicao_tem_mp, ref_merc_com_mp, ref_merc_sem_mp)
 

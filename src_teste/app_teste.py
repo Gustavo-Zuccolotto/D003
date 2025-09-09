@@ -16,7 +16,7 @@ from Funções.manipulação_de_arquivos import carregar_dados, carregar_inputs_
 from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
 from Funções.historico import carregar_historico_saving, ultimo_periodo
 from Funções.metricas_historico import (serie_saving_mensal,kpis_consolidados, top10_maiores_saving_perc, 
-                                        top10_menores_saving_perc, metricas_centros)
+                                        top10_menores_saving_perc, metricas_centros, calcular_kpis_do_mes, serie_saving_mensal_ano_anterior)
 from Funções.pdf import gerar_pdf_dashboard
 
 # Módulos de UI e outros
@@ -192,14 +192,17 @@ if not st.session_state.resultado.empty:
 
     # 2. CALCULA OS KPIs COM BASE NOS DADOS JÁ FILTRADOS
     if not resultado_filtrado.empty:
-        itens_nao_zero = resultado_filtrado[resultado_filtrado['ref_merc'] != 0]['ref_merc'].count()
-        total_itens = len(resultado_filtrado)
-        total_valor = resultado_filtrado['valor_liquido_total'].sum()
-        total_quantidade = resultado_filtrado['quantidade'].sum()
-        total_saving = pd.to_numeric(resultado_filtrado['saving'], errors='coerce').sum()
-        media_preco = resultado_filtrado['preco_sem_imposto'].mean()
-        indice_confiabilidade = (itens_nao_zero / total_itens) * 100 if total_itens > 0 else 0
-        exibir_kpis(total_valor, total_quantidade, total_saving, media_preco, indice_confiabilidade)
+    # Chama a nova função passando os dados já filtrados pelos centros
+        kpis_para_tela = calcular_kpis_do_mes(resultado_filtrado)
+    
+    # Exibe os KPIs calculados
+        exibir_kpis(
+        total_valor=kpis_para_tela.get('valor_total_consolidado', 0),
+        total_quantidade=kpis_para_tela.get('quantidade_total', 0),
+        total_saving=kpis_para_tela.get('valor_total_saving', 0),
+        media_preco=kpis_para_tela.get('preco_medio_global', 0),
+        indice_confiabilidade=kpis_para_tela.get('indice_confiabilidade', 0)
+    )
     else:
         st.warning("Nenhum dado para exibir com os centros selecionados.")
 
@@ -300,7 +303,7 @@ if not st.session_state.resultado.empty:
                         for col in df_variacao_para_pdf.columns:
                             if col != 'Mês':
                                 df_variacao_para_pdf[col] = pd.to_numeric(df_variacao_para_pdf[col], errors='coerce').apply(
-                                    lambda x: f'{x:.2f}%' if pd.notna(x) else '-'
+                                    lambda x: f'{x:.3f}%' if pd.notna(x) else '-'
                                 )
                     
                     # Armazena no session_state para uso posterior
@@ -359,8 +362,10 @@ if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo
     # Coleta todos os dados necessários para o PDF
             df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
             if not df_hist.empty:
+                df_ano = df_hist[df_hist['data'].dt.year == ano_input]
                 periodo_max = ultimo_periodo(df_hist)
-                serie = serie_saving_mensal(df_hist)
+                serie = serie_saving_mensal(df_ano)
+                # serie_anterior = serie_saving_mensal_ano_anterior(df_hist, periodo_max=periodo_max)
                 kpis = kpis_consolidados(df_hist, periodo_max)
 
                 top_maiores_perc = top10_maiores_saving_perc(df_hist, periodo_max)
@@ -391,6 +396,7 @@ if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo
                 pdf_bytes = gerar_pdf_dashboard(
                     kpis=kpis,
                     serie_grafico=serie,
+                    # serie_grafico_anterior = serie_anterior,
                     df_top_maiores=top_maiores_perc,
                     df_top_menores=top_menores_perc,
                     df_variacao=df_variacao_vertical, # Pass the new transposed version!
@@ -417,6 +423,7 @@ if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo
         with col1:
             st.write("**Evolução do Saving Mensal**")
             serie = serie_saving_mensal(df_hist)
+            serie_ano_anterior = serie_saving_mensal_ano_anterior(df_hist, periodo_max)
             if not serie.empty:
                 st.line_chart(serie)
             else:
