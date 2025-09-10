@@ -22,7 +22,7 @@ URLS = {
     "LOGO_NEO": "https://i.postimg.cc/bwbpYm6d/logo-removebg-preview.png"
 }
 LAYOUT_CONFIG = {
-    "Y_POS_KPI": 35,
+    "Y_POS_KPI": 28,
     "Y_POS_CHART": 23,
     "Y_POS_TABLES_TOP": 95,
     "Y_POS_TABLE_BOTTOM": 161,
@@ -67,23 +67,68 @@ class PDF(FPDF):
         self.cell(0, 10, f"Gerado em: {timestamp}", 0, 0, 'L')
         self.cell(0, 10, f'Página {self.page_no()}', 0, 0, 'R')
 
-def grafico_tendencia(serie: pd.Series) -> BytesIO:
-    """Cria o gráfico de linhas com as tendências."""
+
+# Em Funções/pdf.py
+import matplotlib.pyplot as plt
+import pandas as pd
+from io import BytesIO
+import numpy as np
+
+# A função inteira é fornecida para garantir que todas as partes estejam corretas.
+def grafico_tendencia(serie_atual: pd.Series) -> BytesIO:
+    """Cria o gráfico de linhas com a evolução do ano atual e do ano anterior."""
+    
+    # --- CORREÇÃO DEFINITIVA: Resetar o estilo do gráfico ---
+
+    # Mantém o figsize que corrige a sobreposição
     fig, ax = plt.subplots(figsize=(9, 3.5)) 
-    ax.plot(serie.index, serie.values, marker='o', linestyle='-', label='Saving Mensal', markersize=4)
     
-    if len(serie) >= 2:
-        x, y = np.arange(len(serie)), serie.values
-        coeffs = np.polyfit(x, y, 1)
-        ax.plot(serie.index, np.poly1d(coeffs)(x), "r--", label='Linha de Tendência')
-        avg = serie.mean()
-        ax.axhline(avg, color='grey', linestyle=':', label=f'Média ({locale.format_string("%.2f", avg, grouping=True)})')
-    
+    # Cores personalizadas
+    cor_ano_atual = 'deepskyblue'  
+    cor_tendencia = 'red'
+
+    # --- Linha do Ano Atual ---
+    if not serie_atual.empty:
+        # Voltando para a sintaxe explícita que é mais clara
+        ax.plot(serie_atual.index.month, serie_atual.values, 
+                marker='o', 
+                linestyle='-', 
+                label='Saving Ano Atual', 
+                markersize=4, 
+                color=cor_ano_atual)
+
+    # --- Linha do Ano Anterior ---
+    # if not serie_anterior.empty:
+    #     ax.plot(serie_anterior.index.month, serie_anterior.values, 
+    #             marker='x', 
+    #             linestyle=':', 
+    #             label='Saving Ano Anterior', 
+    #             markersize=4, 
+    #             color=cor_ano_anterior)
+
+    # --- Linha de tendência (calculada apenas para o Ano Atual) ---
+    if len(serie_atual) >= 2:
+        x_months = serie_atual.index.month
+        y_values = serie_atual.values
+        
+        coeffs = np.polyfit(x_months, y_values, 1)
+        trend_line = np.poly1d(coeffs)
+        
+        ax.plot(x_months, trend_line(x_months), 
+                linestyle="--", 
+                color=cor_tendencia, 
+                label='Linha de Tendência')
+
+    # --- Formatação e Layout ---
     ax.grid(True, linestyle='--', alpha=0.5)
-    ax.tick_params(axis='x', rotation=15, labelsize=8)
+    ax.set_xticks(range(1, 13))
+    ax.set_xticklabels(['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'], 
+                      rotation=0, ha="center", fontsize=8)
+    ax.set_xlim(0.5, 12.5)
     ax.tick_params(axis='y', labelsize=8)
-    ax.set_ylabel("Valor do Saving (%)", fontsize=9)
+    ax.set_ylabel("Valor do Saving", fontsize=9)
     ax.legend(fontsize=8)
+    
     plt.tight_layout()
     
     buf = BytesIO()
@@ -118,25 +163,70 @@ def desenhar_tabela(pdf: FPDF, df: pd.DataFrame, title: str, x_start: float, y_s
     alternar_cor = True
     for _, row in df.iterrows():
         pdf.set_x(x_start)
-        for item in row:
-            pdf.cell(col_width, 5, str(item), 1, 0, 'L', fill=alternar_cor)
+        for col_name, item in row.items():
+            
+            texto_final = str(item)
+            alinhamento = 'L' # Alinhamento padrão à esquerda
+
+            # Se a coluna for monetária, formata e alinha à direita
+            if col_name in ['Saving Total', 'Valor Consolidado']:
+                try:
+                    texto_final = f"R$ {locale.format_string('%.2f', float(item), grouping=True)}"
+                    alinhamento = 'R'
+                except (ValueError, TypeError):
+                    texto_final = str(item) # Mantém o valor original se não for um número
+
+            # Se a coluna for numérica (mas não monetária), alinha à direita
+            elif pd.api.types.is_numeric_dtype(df[col_name]):
+                alinhamento = 'R'
+
+            pdf.cell(col_width, 5, texto_final, 1, 0, alinhamento, fill=alternar_cor)
+
         pdf.ln()
         alternar_cor = not alternar_cor
 
-def desenhar_kpis(pdf: FPDF, x: float, y: float, label: str, value: str) -> float:
-    """Desenha um KPI (indicador) com seu rótulo e valor."""
+from typing import Optional # Adicione este import no topo do seu arquivo
+
+def desenhar_kpis(pdf: FPDF, x: float, y: float, label: str, value: str, variacao: Optional[float] = None) -> float:
+    """
+    Desenha um KPI com seu rótulo, valor e uma variação percentual opcional com cor.
+    """
     line_height = 4.5
+    # Desenha o rótulo e o valor principal como antes
     pdf.set_xy(x, y)
     pdf.set_font('Arial', '', 9)
     pdf.multi_cell(50, line_height, label, 0, 'L')
     pdf.set_xy(x + 50, y)
     pdf.set_font('Arial', 'B', 9)
     pdf.multi_cell(35, line_height, value, 0, 'R')
+    
+    # --- LÓGICA ADICIONADA: DESENHA A VARIAÇÃO ---
+    if variacao is not None:
+        # Define a cor: verde para positivo/zero, vermelho para negativo
+        if variacao >= 0:
+            pdf.set_text_color(0, 100, 0) # Verde escuro
+            texto_variacao = f"(+{variacao:.2f}%)"
+        else:
+            pdf.set_text_color(220, 20, 60) # Vermelho carmesim
+            texto_variacao = f"({variacao:.2f}%)"
+        
+        # Posiciona a variação ao lado do valor principal
+        valor_width = pdf.get_string_width(value)
+        pdf.set_xy(x + 50 + 35 - valor_width - 25, y + line_height + 0.5) # Um pouco abaixo e à direita
+        pdf.set_font('Arial', 'I', 7)
+        pdf.cell(25, line_height, texto_variacao, 0, 0, 'R')
+
+        # Importante: reseta a cor do texto para preto
+        pdf.set_text_color(0, 0, 0)
+
     return y + line_height + 1.5
+
+# Em Funções/pdf.py
 
 def gerar_pdf_dashboard(
     kpis: dict, 
-    serie_grafico: pd.Series, 
+    serie_grafico: pd.Series,
+    # serie_grafico_anterior: pd.Series, 
     df_top_maiores: pd.DataFrame, 
     df_top_menores: pd.DataFrame, 
     df_variacao: pd.DataFrame, 
@@ -149,19 +239,37 @@ def gerar_pdf_dashboard(
     pdf.add_page()
     
     y_pos_left = LAYOUT_CONFIG["Y_POS_KPI"]
+    
+    # Lista de todos os KPIs a serem exibidos
     kpi_items = [
         ("V. Total Consolidado", f"R$ {locale.format_string('%.2f', kpis['valor_total_consolidado'], grouping=True)}"),
         ("Qtd. Total Consolidada", locale.format_string('%d', kpis['quantidade_total'], grouping=True)),
         ("Preço Médio Global", f"R$ {locale.format_string('%.2f', kpis['preco_medio_global'], grouping=True)}"),
-        ("V. Total de Saving", f"R$ {locale.format_string('%.2f', kpis['valor_total_saving'], grouping=True)}"),
+        ("Saving Mensal", f"R$ {locale.format_string('%.2f', kpis['valor_total_saving'], grouping=True)}"),
+        # --- NOVO: KPI de Saving Acumulado (YTD) ---
+        ("Saving Acumulado", f"R$ {locale.format_string('%.2f', kpis.get('saving_ytd_atual', 0), grouping=True)}"),
+        ("Saving Acumulado (Ano Ant.)", f"R$ {locale.format_string('%.2f', kpis.get('saving_ytd_anterior', 0), grouping=True)}"),
+        # --- FIM DO NOVO KPI ---
         ("Saving Médio %", f"{locale.format_string('%.2f', kpis['media_saving_perc'], grouping=True)}%"),
         ("Índice Confiabilidade", f"{locale.format_string('%.1f', kpis['indice_confiabilidade'], grouping=True)}%"),
         ("Itens com Saving", str(kpis.get('itens_com_saving', 'N/A'))),
-        ("Itens sem Saving", str(kpis.get('itens_sem_saving', 'N/A')))
+        ("Itens Totais", str(kpis.get('itens_total', 'N/A'))),
     ]
-    for label, value in kpi_items:
-        y_pos_left = desenhar_kpis(pdf, 10, y_pos_left, label, value)
 
+    # Loop para desenhar cada KPI
+    for label, value in kpi_items:
+        # --- LÓGICA CONDICIONAL ADICIONADA ---
+        # Se o KPI for o de Saving Acumulado, adicionamos a variação
+        if label == "Saving Acumulado":
+            y_pos_left = desenhar_kpis(
+                pdf, 10, y_pos_left, label, value, 
+                variacao=kpis.get('variacao_saving_ytd') # Passa o argumento extra
+            )
+        else:
+            # Para todos os outros KPIs, chamamos a função normalmente
+            y_pos_left = desenhar_kpis(pdf, 10, y_pos_left, label, value)
+            
+    # O resto da função continua exatamente igual
     chart_buf = grafico_tendencia(serie_grafico)
     pdf.image(chart_buf, x=100, y=LAYOUT_CONFIG["Y_POS_CHART"], w=185)
 
