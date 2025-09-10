@@ -425,6 +425,31 @@ if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo
                     df_metricas_centro=metricas_centro,
                     report_date=report_date_str # New argument
                 )
+                # --- INÍCIO DA LÓGICA DE SALVAMENTO AUTOMÁTICO ---
+                try:
+                    # 1. Define o nome da pasta e do arquivo com base nas variáveis de input
+                    nome_pasta_destino = f"Saving_{modo.replace('ç', 'c').capitalize()}_{ano_input}"
+                    caminho_pasta = Path(nome_pasta_destino)
+                    
+                    # 2. Cria a pasta, se ela não existir
+                    caminho_pasta.mkdir(parents=True, exist_ok=True)
+                    
+                    # 3. Define o nome do arquivo PDF
+                    # (Usando o mesmo padrão do botão de download para consistência)
+                    nome_arquivo_pdf = f"Saving_{modo.replace('ç', 'c')}_{mes_input_nome}_{ano_input}.pdf"
+                    caminho_completo_pdf = caminho_pasta / nome_arquivo_pdf
+                    
+                    # 4. Escreve os bytes do PDF no arquivo
+                    with open(caminho_completo_pdf, "wb") as f:
+                        f.write(pdf_bytes)
+                    
+                    # 5. (Opcional) Mostra uma mensagem de sucesso para o usuário
+                    st.toast(f"Relatório salvo em: {caminho_completo_pdf}", icon="📁")
+
+                except Exception as e:
+                    # Mostra um erro se o salvamento falhar, mas não impede o download
+                    st.error(f"Falha ao salvar o PDF no servidor: {e}")
+                # --- FIM DA LÓGICA DE SALVAMENTO AUTOMÁTICO ---
 
                 # Oferece o botão de download
                 st.download_button(
