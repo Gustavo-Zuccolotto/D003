@@ -261,98 +261,91 @@ if not st.session_state.resultado.empty:
 
     placeholder_mensagens = st.empty()
 
+    col1, col2, col3 = st.columns(3)
+
+    placeholder_mensagens = st.empty()
+
     with col1:
+        # --- INÍCIO DA ALTERAÇÃO ---
         if criar_botao_padrao("Salvar Local", "📄", "local_button"):
             try:
-                with st.spinner("Preparando e salvando relatório completo..."):
-                    # 1. Define os nomes do arquivo e da aba do mês
+                with st.spinner("Preparando e salvando relatórios (Excel e PDF)..."):
+                    # 1. SALVAMENTO DO EXCEL (LÓGICA EXISTENTE)
                     nome_aba_mes = mes_input_nome.lower()
                     nome_arquivo_saving = f"Saving_{modo.replace('ç', 'c')}_{ano_input}.xlsx"
                     caminho_arquivo_saving = Path(nome_arquivo_saving)
+                    
+                    # Armazena o caminho do arquivo salvo para o dashboard usar depois
+                    st.session_state.arquivo_salvo = caminho_arquivo_saving
 
-                    print(f"=== DEBUG INFO ===")
-                    print(f"Arquivo: {nome_arquivo_saving}")
-                    print(f"Aba do mês: {nome_aba_mes}")
-                    print(f"Modo: {modo}")
-                    print(f"Ano: {ano_input}")
-
-                    # 2. Carrega o histórico antigo (como antes)
                     historico_antigo = carregar_historico_indicadores(caminho_arquivo_saving)
-                    print(f"Histórico antigo carregado: {len(historico_antigo)} registros")
-                    if not historico_antigo.empty:
-                        print(f"Colunas do histórico antigo: {list(historico_antigo.columns)}")
-                        print(f"Primeiras linhas do histórico antigo:")
-                        print(historico_antigo.head())
-
-                    # 3. Pega os indicadores já coletados durante o processamento
                     df_indicadores_atuais = st.session_state.df_indicadores
-                    print(f"Indicadores atuais: {len(df_indicadores_atuais)} registros")
-                    if not df_indicadores_atuais.empty:
-                        print(f"Colunas dos indicadores atuais: {list(df_indicadores_atuais.columns)}")
-                        print(f"Conteúdo dos indicadores atuais:")
-                        print(df_indicadores_atuais)
-
-                    # 4. Atualiza o histórico com os novos dados (como antes)
                     historico_atualizado = atualizar_historico_indicadores(historico_antigo, df_indicadores_atuais)
-                    print(f"Histórico atualizado: {len(historico_atualizado)} registros")
-                    if not historico_atualizado.empty:
-                        month_map = {'jan': 'Jan', 'fev': 'Feb', 'mar': 'Mar', 'abr': 'Apr',
-                                     'mai': 'May', 'jun': 'Jun', 'jul': 'Jul', 'ago': 'Aug',
-                                     'set': 'Sep', 'out': 'Oct', 'nov': 'Nov', 'dez': 'Dec'}
-                        meses_traduzidos = historico_atualizado['Mês'].str.lower().replace(month_map)
 
-                        # 3. Convert the TRANSLATED column to datetime
-                        meses_formatados = pd.to_datetime(meses_traduzidos, errors='coerce').dt.strftime('%b/%y')
-                        if len(meses_formatados) >= 2:
-                            # If we have at least two months, create the title with both
-                            mes_atual, mes_anterior = meses_formatados.iloc[-1], meses_formatados.iloc[-2]
-                            titulo_indicadores = f"Variação {mes_atual}-{mes_anterior} Indicadores"
-                        elif len(meses_formatados) == 1:
-                            # If we only have one month, the title just shows that month
-                            mes_atual = meses_formatados.iloc[-1]
-                            titulo_indicadores = f"Indicadores de {mes_atual}"
-                        else:
-                            # Fallback if no months are found
-                            titulo_indicadores = "Variação Mensal Indicadores"
-
-                        st.session_state.titulo_indicadores = titulo_indicadores
-
-                        # --- PERCENTAGE FORMATTING LOGIC ---
-                        cols_indicadores = [col for col in historico_atualizado.columns if col.startswith('Variação') or col.startswith('SMM')]
-                        df_variacao_para_pdf = historico_atualizado[cols_indicadores].tail(1).copy()
-
-                        # Format numeric columns as percentage strings
-                        for col in df_variacao_para_pdf.columns:
-                            if col != 'Mês':
-                                df_variacao_para_pdf[col] = pd.to_numeric(df_variacao_para_pdf[col], errors='coerce').apply(
-                                    lambda x: f'{x:.3f}%' if pd.notna(x) else '-'
-                                )
-
-                        # Armazena no session_state para uso posterior
-                        st.session_state.df_variacao = df_variacao_para_pdf
-                        print("DataFrame de variação dos indicadores capturado para o PDF.")
-                        print(st.session_state.df_variacao)
-
-                    print(f"Salvando resultado com {len(st.session_state.resultado)} linhas")
                     salvar_relatorio_excel_completo(
                         caminho_arquivo=caminho_arquivo_saving,
                         df_resultado_mes=st.session_state.resultado,
                         nome_aba_mes=nome_aba_mes,
                         df_historico_indicadores=historico_atualizado
                     )
-                    print(f"=== SALVAMENTO CONCLUÍDO ===")
+                    placeholder_mensagens.success(f"Relatório Excel salvo com sucesso em '{nome_arquivo_saving}'!")
 
-                # Envia a mensagem de sucesso para o placeholder
-                placeholder_mensagens.success(f"Relatório e indicadores salvos com sucesso em '{nome_arquivo_saving}'!")
+                    # 2. GERAÇÃO E SALVAMENTO DO PDF (LÓGICA MOVIDA PARA CÁ)
+                    df_hist = carregar_historico_saving(caminho_arquivo_saving)
+                    if not df_hist.empty:
+                        periodo_max = ultimo_periodo(df_hist)
+                        kpis = kpis_consolidados(df_hist, periodo_max)
+                        
+                        # Prepara dados para o PDF
+                        df_ano = df_hist[df_hist['data'].dt.year == ano_input]
+                        serie = serie_saving_mensal(df_ano)
+                        top_maiores_perc = top10_maiores_saving_perc(df_hist, periodo_max)
+                        top_menores_perc = top10_menores_saving_perc(df_hist, periodo_max)
+                        metricas_centro = metricas_centros(df_hist, periodo_max)
+                        report_date_str = periodo_max.strftime('%B de %Y').capitalize() if periodo_max else ""
 
-                # Armazena o caminho do arquivo salvo para o dashboard
-                st.session_state.arquivo_salvo = caminho_arquivo_saving
+                        # Prepara a tabela de variação de indicadores
+                        cols_indicadores = [col for col in historico_atualizado.columns if col.startswith('Variação') or col.startswith('SMM')]
+                        df_variacao_horizontal = historico_atualizado[cols_indicadores].tail(1).copy()
+                        df_variacao_vertical = pd.DataFrame(columns=['Indicador', 'Variação'])
+                        if not df_variacao_horizontal.empty:
+                            df_variacao_vertical = df_variacao_horizontal.T.reset_index()
+                            df_variacao_vertical.columns = ['Indicador', 'Variação']
+                            # Formata a variação como porcentagem
+                            df_variacao_vertical['Variação'] = pd.to_numeric(df_variacao_vertical['Variação'], errors='coerce').apply(
+                                lambda x: f'{x:.3%}' if pd.notna(x) else '-'
+                            )
+                        
+                        # Gera os bytes do PDF
+                        pdf_bytes = gerar_pdf_dashboard(
+                            kpis=kpis,
+                            serie_grafico=serie,
+                            df_top_maiores=top_maiores_perc,
+                            df_top_menores=top_menores_perc,
+                            df_variacao=df_variacao_vertical,
+                            df_metricas_centro=metricas_centro,
+                            report_date=report_date_str
+                        )
+                        
+                        # Salva o PDF no servidor
+                        nome_pasta_destino = f"Saving_{modo.replace('ç', 'c').capitalize()}_{ano_input}"
+                        caminho_pasta = Path(nome_pasta_destino)
+                        caminho_pasta.mkdir(parents=True, exist_ok=True)
+                        nome_arquivo_pdf = f"Relatorio_Saving_{modo.replace('ç', 'c')}_{mes_input_nome}_{ano_input}.pdf"
+                        caminho_completo_pdf = caminho_pasta / nome_arquivo_pdf
+                        
+                        with open(caminho_completo_pdf, "wb") as f:
+                            f.write(pdf_bytes)
+                        
+                        st.toast(f"Relatório PDF salvo em: {caminho_completo_pdf}", icon="📁")
 
             except (PermissionError, IOError, ValueError) as e:
                 placeholder_mensagens.error(f"Erro ao salvar: {e}")
             except Exception as e:
                 placeholder_mensagens.error("Ocorreu um erro inesperado ao salvar.")
                 st.exception(e)
+        # --- FIM DA ALTERAÇÃO ---
+
     with col2:
         if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
             try:
@@ -372,93 +365,14 @@ if not st.session_state.resultado.empty:
 # --- SEÇÃO: Dashboard Histórico (Independente) ---
 if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo:
     st.write("---")
-    # Use um container para o cabeçalho e o botão
-    header_container = st.container()
-    with header_container:
-        dash_col1, dash_col2 = st.columns([3, 1]) # Coluna do título e do botão
-        with dash_col1:
-            st.write("### Dashboard Histórico")
+    
+    st.write("### Dashboard Histórico")
 
-        # --- BOTÃO DE PDF FICA AQUI ---
-        with dash_col2:
-            # Coleta todos os dados necessários para o PDF
-            df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
-            if not df_hist.empty:
-                df_ano = df_hist[df_hist['data'].dt.year == ano_input]
-                periodo_max = ultimo_periodo(df_hist)
-                serie = serie_saving_mensal(df_ano)
-                # serie_anterior = serie_saving_mensal_ano_anterior(df_hist, periodo_max=periodo_max)
-                kpis = kpis_consolidados(df_hist, periodo_max)
-
-                top_maiores_perc = top10_maiores_saving_perc(df_hist, periodo_max)
-                top_menores_perc = top10_menores_saving_perc(df_hist, periodo_max)
-                metricas_centro = metricas_centros(df_hist, periodo_max)
-
-                # --- TRECHO MODIFICADO: Recuperar dados do session_state ---
-                # Usamos .get() com um default para evitar erros caso o botão "Salvar" não tenha sido clicado
-                titulo_indicadores = st.session_state.get('titulo_indicadores', 'Variação Mensal Indicadores')
-
-                df_variacao_horizontal = st.session_state.get('df_variacao', pd.DataFrame())
-
-                if periodo_max:
-                    report_date_str = periodo_max.strftime('%B de %Y').capitalize() # e.g., "Agosto de 2025"
-                else:
-                    report_date_str = "" # Fallback if no date is found
-                # 2. Transpose it to make it vertical
-                if not df_variacao_horizontal.empty:
-                    # .T swaps rows and columns
-                    df_variacao_vertical = df_variacao_horizontal.T.reset_index()
-                    # Rename the new columns
-                    df_variacao_vertical.columns = ['Indicador', 'Variação']
-                else:
-                    # Create an empty frame with correct columns if no data exists
-                    df_variacao_vertical = pd.DataFrame(columns=['Indicador', 'Variação'])
-
-                # 3. Pass the NEW vertical DataFrame to the PDF function
-                pdf_bytes = gerar_pdf_dashboard(
-                    kpis=kpis,
-                    serie_grafico=serie,
-                    # serie_grafico_anterior = serie_anterior,
-                    df_top_maiores=top_maiores_perc,
-                    df_top_menores=top_menores_perc,
-                    df_variacao=df_variacao_vertical, # Pass the new transposed version!
-                    df_metricas_centro=metricas_centro,
-                    report_date=report_date_str # New argument
-                )
-                # --- INÍCIO DA LÓGICA DE SALVAMENTO AUTOMÁTICO ---
-                try:
-                    # 1. Define o nome da pasta e do arquivo com base nas variáveis de input
-                    nome_pasta_destino = f"Saving_{modo.replace('ç', 'c').capitalize()}_{ano_input}"
-                    caminho_pasta = Path(nome_pasta_destino)
-                    
-                    # 2. Cria a pasta, se ela não existir
-                    caminho_pasta.mkdir(parents=True, exist_ok=True)
-                    
-                    # 3. Define o nome do arquivo PDF
-                    # (Usando o mesmo padrão do botão de download para consistência)
-                    nome_arquivo_pdf = f"Saving_{modo.replace('ç', 'c')}_{mes_input_nome}_{ano_input}.pdf"
-                    caminho_completo_pdf = caminho_pasta / nome_arquivo_pdf
-                    
-                    # 4. Escreve os bytes do PDF no arquivo
-                    with open(caminho_completo_pdf, "wb") as f:
-                        f.write(pdf_bytes)
-                    
-                    # 5. (Opcional) Mostra uma mensagem de sucesso para o usuário
-                    st.toast(f"Relatório salvo em: {caminho_completo_pdf}", icon="📁")
-
-                except Exception as e:
-                    # Mostra um erro se o salvamento falhar, mas não impede o download
-                    st.error(f"Falha ao salvar o PDF no servidor: {e}")
-                # --- FIM DA LÓGICA DE SALVAMENTO AUTOMÁTICO ---
-
-                # Oferece o botão de download
-                st.download_button(
-                    label="Baixar PDF",
-                    data=pdf_bytes,
-                    file_name=f"Relatório_Saving_{modo.replace('ç', 'c')}_{mes_input_nome}_{ano_input}.pdf",
-                    mime="application/pdf"
-                )
-
+       
+    #BOTÃO DE PDF REMOVIDO
+                
+    # O restante do código que exibe o dashboard na tela continua o mesmo
+    df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
     if df_hist.empty:
         st.info("Nenhum histórico encontrado ainda.")
     else:

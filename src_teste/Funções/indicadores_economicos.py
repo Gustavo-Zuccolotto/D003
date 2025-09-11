@@ -477,34 +477,48 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     print("[OK] Cálculo de variações concluído.")
     return df_final_com_historico
 
+# Em Funções/indicadores_economicos.py
+
 def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicadores: pd.DataFrame) -> pd.DataFrame:
     """
-    Combina o histórico de indicadores com os novos dados coletados.
-    Abordagem simples: concatena, remove duplicatas, ordena.
+    Combina o histórico de indicadores com os novos dados de forma inteligente.
+    Adiciona apenas a linha do mês atual (com as variações) ao histórico,
+    sobrescrevendo-a se já existir, e preservando os dados antigos.
     """
-    print(f"=== ATUALIZANDO HISTÓRICO ===")
-    print(f"Histórico antigo: {len(df_historico)} registros")
-    print(f"Novos indicadores: {len(df_novos_indicadores)} registros")
+    print(f"=== ATUALIZANDO HISTÓRICO (LÓGICA CORRIGIDA) ===")
     
-    # Se não há histórico, retorna só os novos
+    # --- INÍCIO DA CORREÇÃO ---
+    # A chave da correção é pegar APENAS a primeira linha dos novos indicadores.
+    # Esta é a linha do mês atual, que contém os dados completos e as variações calculadas.
+    # A segunda linha (auxiliar do mês anterior) é descartada aqui.
+    if df_novos_indicadores.empty:
+        return df_historico.copy() # Se não houver novos dados, não faz nada
+        
+    df_mes_atual = df_novos_indicadores.iloc[[0]].copy()
+    print(f"Adicionando/Atualizando dados para: {df_mes_atual['Mês'].iloc[0]}/{df_mes_atual['Ano'].iloc[0]}")
+
+    # Se o histórico antigo estiver vazio, retorna apenas o dado do mês atual.
     if df_historico.empty:
-        print("Histórico vazio, retornando novos dados")
-        return df_novos_indicadores.copy()
-    
-    # Concatena tudo
-    df_completo = pd.concat([df_historico, df_novos_indicadores], ignore_index=True)
-    print(f"Após concatenação: {len(df_completo)} registros")
-    
-    # Remove duplicatas (mantém o mais recente)
+        print("Histórico vazio, retornando apenas os dados do mês atual.")
+        return df_mes_atual
+
+    # Concatena o histórico antigo com o DADO NOVO E COMPLETO do mês atual
+    df_completo = pd.concat([df_historico, df_mes_atual], ignore_index=True)
+
+    # Remove duplicatas de Mês/Ano, mantendo SEMPRE a ÚLTIMA entrada.
+    # Isso garante que, se estivermos reprocessando um mês, os dados sejam atualizados.
     df_completo = df_completo.drop_duplicates(subset=["Ano", "Mês"], keep='last')
-    print(f"Após remoção de duplicatas: {len(df_completo)} registros")
     
-    # Ordena por ano e mês
+    # --- FIM DA CORREÇÃO ---
+
+    # Ordena o DataFrame final por data para garantir a ordem cronológica no arquivo Excel.
     meses_ordem = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
                    "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+    # Garante que a coluna 'Mês' não tenha espaços em branco
+    df_completo['Mês'] = df_completo['Mês'].str.strip()
     df_completo['mes_num'] = df_completo['Mês'].map(meses_ordem)
     df_completo = df_completo.sort_values(by=["Ano", "mes_num"])
     df_completo = df_completo.drop('mes_num', axis=1)
     
-    print(f"✅ Histórico atualizado: {len(df_completo)} registros")
+    print(f"✅ Histórico atualizado e corrigido. Total de registros: {len(df_completo)}")
     return df_completo

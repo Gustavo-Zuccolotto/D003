@@ -95,7 +95,7 @@ def carregar_dados_compras_ano_anterior(ano_anterior: int):
         raise IOError(f"Erro ao ler o arquivo de compras '{file_path.name}': {str(e)}")
     
 
-@st.cache_data
+# @st.cache_data- Estava retornando uma linha de indicadores zerada, o que não é desejado.
 def carregar_historico_indicadores(caminho_arquivo: Path):
     if not caminho_arquivo.exists(): return pd.DataFrame()
     try:
