@@ -19,7 +19,8 @@ from Funções.metricas_historico import (serie_saving_mensal,kpis_consolidados,
                                         top10_menores_saving_perc, metricas_centros, calcular_kpis_do_mes, serie_saving_mensal_ano_anterior)
 from Funções.pdf import gerar_pdf_dashboard
 
-# Módulos de UI e outros
+# Módulos de UI e outros]
+from Componentes.header import exibir_header_customizado
 from Funções.formatação import formatar_dataframe
 from Componentes.botões import exibir_botao_voltar, criar_botao_padrao
 from Componentes.kpi import exibir_kpis
@@ -31,8 +32,8 @@ MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
 }
-LOGO_DOCOL = "https://docol65anos.com.br/temp/logo-docol.png"
-LOGO_NEO = "https://i.postimg.cc/bwbpYm6d/logo-removebg-preview.png" 
+LOGO_DOCOL = "assets/logo_docol.png"
+LOGO_NEO = "assets/logo_neo.png"
 
 if 'modo' not in st.session_state:
     st.session_state.modo = "padrão"
@@ -63,30 +64,31 @@ if st.session_state.modo == "padrão":
     st.stop()
 
 # --- 3. TELA PRINCIPAL DA APLICAÇÃO ---
-st.markdown(
-    f"""
-    <style>
-        /* Seleciona o container principal do header */
-        div[data-testid="stToolbar"] {{
-            /* Adiciona as duas imagens como fundo */
-            background-image: url("{LOGO_DOCOL}"), url("{LOGO_NEO}");
+# st.markdown(
+#     f"""
+#     <style>
+#         /* Seleciona o container principal do header */
+#         div[data-testid="stToolbar"] {{
+#             /* Adiciona as duas imagens como fundo */
+#             background-image: url("{LOGO_DOCOL}"), url("{LOGO_NEO}");
             
-            /* Impede que as imagens se repitam */
-            background-repeat: no-repeat;
+#             /* Impede que as imagens se repitam */
+#             background-repeat: no-repeat;
             
-            /* Posiciona as imagens: a primeira a 10px da esquerda, a segunda a 80px da esquerda */
-            background-position: left 10px center, left 100px center;
+#             /* Posiciona as imagens: a primeira a 10px da esquerda, a segunda a 80px da esquerda */
+#             background-position: left 10px center, left 100px center;
             
-            /* Define o tamanho das imagens de fundo */
-            background-size: 80px, 80px; /* Tamanho da LOGO_NEO, Tamanho da LOGO_DOCOL */
+#             /* Define o tamanho das imagens de fundo */
+#             background-size: 80px, 80px; /* Tamanho da LOGO_NEO, Tamanho da LOGO_DOCOL */
             
-            /* CRÍTICO: Adiciona um padding à esquerda para não sobrepor o conteúdo original do header */
-            padding-left: 150px !important;
-        }}
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+#             /* CRÍTICO: Adiciona um padding à esquerda para não sobrepor o conteúdo original do header */
+#             padding-left: 150px !important;
+#         }}
+#     </style>
+#     """,
+#     unsafe_allow_html=True,
+# )
+exibir_header_customizado()
 modo = st.session_state.modo
 titulo = "🚰 Saving de Itens" if modo == 'itens' else "🚽 Saving de Louças"
 exibir_botao_voltar()
