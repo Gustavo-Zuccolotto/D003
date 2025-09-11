@@ -12,7 +12,9 @@ from selenium.webdriver.support import expected_conditions as EC
 from webdriver_manager.chrome import ChromeDriverManager
 from concurrent.futures import ThreadPoolExecutor
 import re
-from dateutil.relativedelta import relativedelta 
+from dateutil.relativedelta import relativedelta
+import traceback 
+import time
 
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
@@ -222,82 +224,100 @@ def buscar_selic(mes: int, ano: int):
 
 def buscar_paladio(mes: int, ano: int):
     options = Options()
-    options.add_argument("--headless")
+    # options.add_argument("--headless") # Mantenha comentado para testes visuais se necessário
     options.add_argument("--disable-gpu")
     options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage") # Opção de compatibilidade para Linux
+    options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--log-level=3")
 
-    driver = None # Inicializa a variável
-    try:
-        driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
-        wait = WebDriverWait(driver, 15) # Aumentei o tempo de espera para 15s
+    driver = None
 
-        def encontrar_tabela_paladio(tabelas):
-            texto_chave = "Palladium Prices"
-            for tabela in tabelas:
-                linhas = tabela.find_elements(By.TAG_NAME, "tr")
+    # --- INÍCIO DA ALTERAÇÃO: Loop de tentativas ---
+    for attempt in range(3): # Tenta executar o código até 3 vezes
+        try:
+            print(f"[INFO] Iniciando coleta de Paládio (Tentativa {attempt + 1}/3)...")
+            servico = Service()
+            driver = webdriver.Chrome(service=servico, options=options)
+            driver.set_page_load_timeout(40)
+            wait = WebDriverWait(driver, 20)
+
+            def encontrar_tabela_paladio(tabelas):
+                texto_chave = "Palladium Prices"
+                for tabela in tabelas:
+                    linhas = tabela.find_elements(By.TAG_NAME, "tr")
+                    for linha in linhas:
+                        if any(texto_chave in td.text for td in linha.find_elements(By.TAG_NAME, "td")):
+                            return tabela
+                return None
+
+            driver.get("https://www.mastermeltgroup.com/fix-prices/")
+
+            historical_button = wait.until(EC.element_to_be_clickable((By.ID, "historical-prices")))
+            driver.execute_script("arguments[0].click();", historical_button)
+            time.sleep(1) # Pausa estratégica para a interface reagir
+
+            input_data = wait.until(EC.presence_of_element_located((By.ID, "dateselect")))
+            ultimo_dia = monthrange(ano, mes)[1]
+            data_formatada = f"{ultimo_dia:02d}/{mes:02d}/{ano}"
+            input_data.clear()
+            input_data.send_keys(data_formatada)
+
+            tabela_antiga = driver.find_elements(By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")
+
+            select_button = wait.until(EC.element_to_be_clickable((By.XPATH, '//input[@value="SELECT"]')))
+            driver.execute_script("arguments[0].click();", select_button)
+            time.sleep(2) # Pausa estratégica para a busca de dados começar
+
+            if tabela_antiga:
+                wait.until(EC.staleness_of(tabela_antiga[0]))
+
+            tabelas = wait.until(EC.presence_of_all_elements_located(
+                (By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
+
+            tabela_correta = encontrar_tabela_paladio(tabelas)
+
+            valores = []
+            if tabela_correta:
+                linhas = tabela_correta.find_elements(By.TAG_NAME, "tr")[1:]
                 for linha in linhas:
-                    if any(texto_chave in td.text for td in linha.find_elements(By.TAG_NAME, "td")):
-                        return tabela
+                    colunas = linha.find_elements(By.TAG_NAME, "td")
+                    if len(colunas) >= 2:
+                        texto = colunas[1].text.strip()
+                        texto_limpo = re.sub(r'[^\d.]', '', texto)
+                        try:
+                            valor = float(texto_limpo)
+                            valores.append(valor)
+                        except ValueError:
+                            continue
+
+            if driver:
+                driver.quit() # Fecha o navegador ao final de uma tentativa bem-sucedida
+
+            if valores:
+                print(f"[OK] Paládio: Coleta bem-sucedida na tentativa {attempt + 1}.")
+                return round(sum(valores) / len(valores), 2)
+
+            print(f"[AVISO] Paládio: Processo concluído na tentativa {attempt + 1}, mas nenhum valor foi extraído.")
             return None
 
-        driver.get("https://www.mastermeltgroup.com/fix-prices/")
+        except Exception as e:
+            print(f"[AVISO] Tentativa {attempt + 1} de coletar Paládio falhou.")
+            if driver:
+                driver.quit() # Garante que o navegador seja fechado em caso de erro
 
-        # --- AJUSTE 1: CLIQUE COM JAVASCRIPT ---
-        historical_button = wait.until(EC.element_to_be_clickable((By.ID, "historical-prices")))
-        driver.execute_script("arguments[0].click();", historical_button)
-
-        input_data = wait.until(EC.presence_of_element_located((By.ID, "dateselect")))
-        ultimo_dia = monthrange(ano, mes)[1]
-        data_formatada = f"{ultimo_dia:02d}/{mes:02d}/{ano}"
-        input_data.clear()
-        input_data.send_keys(data_formatada)
-
-        tabela_antiga = driver.find_elements(By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")
-
-        # --- AJUSTE 2: CLIQUE COM JAVASCRIPT ---
-        select_button = wait.until(EC.element_to_be_clickable((By.XPATH, '//input[@value="SELECT"]')))
-        driver.execute_script("arguments[0].click();", select_button)
-
-        if tabela_antiga:
-            wait.until(EC.staleness_of(tabela_antiga[0]))
-
-        tabelas = wait.until(EC.presence_of_all_elements_located(
-            (By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
-
-        tabela_correta = encontrar_tabela_paladio(tabelas)
-
-        valores = []
-        if tabela_correta:
-            linhas = tabela_correta.find_elements(By.TAG_NAME, "tr")[1:]
-            for linha in linhas:
-                colunas = linha.find_elements(By.TAG_NAME, "td")
-                if len(colunas) >= 2:
-                    texto = colunas[1].text.strip()
-                    texto_limpo = re.sub(r'[^\d.]', '', texto)
-                    try:
-                        valor = float(texto_limpo)
-                        valores.append(valor)
-                    except ValueError:
-                        continue
-
-        if valores:
-            return round(sum(valores) / len(valores), 2)
-        return None
-
-    except Exception as e:
-        print(f"Erro ao processar: {e}")
-        return None # Retorna None em caso de erro
-
-    finally:
-        if driver:
-            driver.quit()
-
+            if attempt < 2:  # Se não for a última tentativa
+                print("Aguardando 5 segundos antes de tentar novamente...")
+                time.sleep(5)
+            else: # Se for a última tentativa
+                print("\n--- ERRO DEFINITIVO NA FUNÇÃO buscar_paladio APÓS 3 TENTATIVAS ---")
+                traceback.print_exc()
+                print("------------------------------------------------------------------\n")
+                return None
+    # --- FIM DA ALTERAÇÃO ---
+    
 def coletar_indicadores(mes_nome_completo: str, ano_input: int):
     """
-    Coleta indicadores econômicos para um dado mês e ano.
-    mes_nome_completo deve ser o nome completo do mês (ex: "Janeiro").
+    Coleta indicadores econômicos para um dado mês e ano com timeout.
     """
     meses_map_numerico = {
         "Janeiro": 1, "Fevereiro": 2, "Março": 3, "Abril": 4, "Maio": 5, "Junho": 6,
@@ -320,31 +340,41 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
             "paladio": executor.submit(buscar_paladio, mes_num, ano_input)
         }
 
-        resultados = {k: f.result() for k, f in futuros.items()}
+        # --- INÍCIO DA CORREÇÃO ---
+        # Substituímos a coleta de resultados por um loop com timeout.
+        resultados = {}
+        TIMEOUT_SECONDS = 90  # Tempo máximo de espera para cada tarefa em segundos
 
-        for nome, resultado in resultados.items():
-            if resultado is None or (hasattr(resultado, 'empty') and resultado.empty):
-                print(f"[ERRO] Indicador '{nome}' retornou vazio ou None para {mes_nome_completo}/{ano_input}.")
+        for nome, f in futuros.items():
+            try:
+                # Tenta obter o resultado da tarefa com um tempo limite
+                resultados[nome] = f.result(timeout=TIMEOUT_SECONDS)
+                print(f"[OK] Coleta de '{nome}' concluída.")
+            except Exception as e:
+                # Se estourar o tempo ou der outro erro, registra e continua
+                print(f"[ERRO] Falha ao coletar '{nome}': {e}")
+                # Garante que a chave exista no dicionário para evitar erros futuros
+                resultados[nome] = None
+        # --- FIM DA CORREÇÃO ---
 
-    
-    df_dolar = resultados["dolar"]
-    df_euro = resultados["euro"]
-    metais = resultados["metais"]
-    igpm = resultados["igpm"]
-    ipc = resultados["ipc"]
-    selic, tbf_calc = resultados["selic"] if resultados["selic"] else (None, None)
-    paladio = resultados["paladio"]
+    df_dolar = resultados.get("dolar", pd.DataFrame())
+    df_euro = resultados.get("euro", pd.DataFrame())
+    metais = resultados.get("metais", pd.DataFrame())
+    igpm = resultados.get("igpm")
+    ipc = resultados.get("ipc")
+    # Lida com o caso de a tupla ser None
+    selic_result = resultados.get("selic")
+    selic, tbf_calc = selic_result if selic_result else (None, None)
+    paladio = resultados.get("paladio")
 
     dolar_medio = df_dolar.iloc[:, 1].mean() if not df_dolar.empty else None
     euro_medio = df_euro.iloc[:, 1].mean() if not df_euro.empty else None
     
-    
     media_metal = {}
-    if not metais.empty:
+    if metais is not None and not metais.empty:
         for col in ["Preço Cobre", "Preço Zinco", "Preço Chumbo", "Preço Níquel"]:
             if col in metais.columns:
                 media_metal[col.replace("Preço ", "")] = metais[col].mean()
-
 
     historico = pd.DataFrame([{
         "Ano": ano_input,
@@ -440,38 +470,55 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     df_resultado["SMM Latão"] = df_resultado["Variação LME - Latão"] * 1.012
     df_resultado["CBOT - Prata"] = df_resultado["Variação Dólar"]
     df_resultado["Variação LME - Cobre Prata"] = df_resultado["Variação LME - Cobre"]
+    df_final_com_historico = pd.concat([df_resultado, df_anterior], ignore_index=True)
+    
+
 
     print("[OK] Cálculo de variações concluído.")
-    return df_resultado
+    return df_final_com_historico
+
+# Em Funções/indicadores_economicos.py
 
 def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicadores: pd.DataFrame) -> pd.DataFrame:
     """
-    Combina o histórico de indicadores com os novos dados coletados.
-    Abordagem simples: concatena, remove duplicatas, ordena.
+    Combina o histórico de indicadores com os novos dados de forma inteligente.
+    Adiciona apenas a linha do mês atual (com as variações) ao histórico,
+    sobrescrevendo-a se já existir, e preservando os dados antigos.
     """
-    print(f"=== ATUALIZANDO HISTÓRICO ===")
-    print(f"Histórico antigo: {len(df_historico)} registros")
-    print(f"Novos indicadores: {len(df_novos_indicadores)} registros")
+    print(f"=== ATUALIZANDO HISTÓRICO (LÓGICA CORRIGIDA) ===")
     
-    # Se não há histórico, retorna só os novos
+    # --- INÍCIO DA CORREÇÃO ---
+    # A chave da correção é pegar APENAS a primeira linha dos novos indicadores.
+    # Esta é a linha do mês atual, que contém os dados completos e as variações calculadas.
+    # A segunda linha (auxiliar do mês anterior) é descartada aqui.
+    if df_novos_indicadores.empty:
+        return df_historico.copy() # Se não houver novos dados, não faz nada
+        
+    df_mes_atual = df_novos_indicadores.iloc[[0]].copy()
+    print(f"Adicionando/Atualizando dados para: {df_mes_atual['Mês'].iloc[0]}/{df_mes_atual['Ano'].iloc[0]}")
+
+    # Se o histórico antigo estiver vazio, retorna apenas o dado do mês atual.
     if df_historico.empty:
-        print("Histórico vazio, retornando novos dados")
-        return df_novos_indicadores.copy()
-    
-    # Concatena tudo
-    df_completo = pd.concat([df_historico, df_novos_indicadores], ignore_index=True)
-    print(f"Após concatenação: {len(df_completo)} registros")
-    
-    # Remove duplicatas (mantém o mais recente)
+        print("Histórico vazio, retornando apenas os dados do mês atual.")
+        return df_mes_atual
+
+    # Concatena o histórico antigo com o DADO NOVO E COMPLETO do mês atual
+    df_completo = pd.concat([df_historico, df_mes_atual], ignore_index=True)
+
+    # Remove duplicatas de Mês/Ano, mantendo SEMPRE a ÚLTIMA entrada.
+    # Isso garante que, se estivermos reprocessando um mês, os dados sejam atualizados.
     df_completo = df_completo.drop_duplicates(subset=["Ano", "Mês"], keep='last')
-    print(f"Após remoção de duplicatas: {len(df_completo)} registros")
     
-    # Ordena por ano e mês
+    # --- FIM DA CORREÇÃO ---
+
+    # Ordena o DataFrame final por data para garantir a ordem cronológica no arquivo Excel.
     meses_ordem = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
                    "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+    # Garante que a coluna 'Mês' não tenha espaços em branco
+    df_completo['Mês'] = df_completo['Mês'].str.strip()
     df_completo['mes_num'] = df_completo['Mês'].map(meses_ordem)
     df_completo = df_completo.sort_values(by=["Ano", "mes_num"])
     df_completo = df_completo.drop('mes_num', axis=1)
     
-    print(f"✅ Histórico atualizado: {len(df_completo)} registros")
+    print(f"✅ Histórico atualizado e corrigido. Total de registros: {len(df_completo)}")
     return df_completo
