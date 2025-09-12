@@ -186,15 +186,14 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
 
      # >>> INÍCIO DA ALTERAÇÃO <<<
     # Condição para verificar a ausência de preço anterior
-    condicao_sem_preco_anterior = df_processado['preco_anterior'] <= 0
+    condicao_sem_calculo = (df_processado['preco_anterior'] <= 0) | (df_processado['ref_merc'] <= 0)
 
-    # Converte colunas para 'object' para aceitar o caractere '-'
-    df_processado['saving'] = df_processado['saving'].astype(object)
-    df_processado['saving_perc'] = df_processado['saving_perc'].astype(object)
+# Aplica np.nan onde o saving não pôde ser calculado
+    df_processado.loc[condicao_sem_calculo, 'saving'] = np.nan
+    df_processado.loc[condicao_sem_calculo, 'saving_perc'] = np.nan
+# --- FIM DA ALTERAÇÃO ---
 
-    # Aplica o caractere '-' onde não há preço anterior
-    df_processado.loc[condicao_sem_preco_anterior, 'saving'] = '-'
-    df_processado.loc[condicao_sem_preco_anterior, 'saving_perc'] = '-'
+    df_processado = adicionar_data(df_processado, df_original)
     # >>> FIM DA ALTERAÇÃO <<<
 
 
@@ -244,13 +243,12 @@ def calcular_saving_loucas_vetorizado(df: pd.DataFrame, df_indicadores: pd.DataF
     condicao_sem_preco_anterior = df['preco_anterior'] <= 0
 
     # Converte colunas para 'object' para aceitar o caractere '-'
-    df['saving'] = df['saving'].astype(object)
-    df['saving_perc'] = df['saving_perc'].astype(object)
+    condicao_sem_preco_anterior = df['preco_anterior'] <= 0
 
-    # Aplica o caractere '-' onde não há preço anterior, mas a quantidade é positiva
-    df.loc[(condicao_sem_preco_anterior) & (df['quantidade'] > 0), 'saving'] = '-'
-    df.loc[(condicao_sem_preco_anterior) & (df['quantidade'] > 0), 'saving_perc'] = '-'
-    # >>> FIM DA ALTERAÇÃO <<<
+# Aplica np.nan onde o saving não pôde ser calculado, mas a quantidade é positiva
+    df.loc[(condicao_sem_preco_anterior) & (df['quantidade'] > 0), 'saving'] = np.nan
+    df.loc[(condicao_sem_preco_anterior) & (df['quantidade'] > 0), 'saving_perc'] = np.nan
+# --- FIM DA ALTERAÇÃO ---
 
     return df
 

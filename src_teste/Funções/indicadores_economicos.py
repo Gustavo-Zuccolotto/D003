@@ -224,7 +224,7 @@ def buscar_selic(mes: int, ano: int):
 
 def buscar_paladio(mes: int, ano: int):
     options = Options()
-    # options.add_argument("--headless") # Mantenha comentado para testes visuais se necessário
+    options.add_argument("--headless") # Mantenha comentado para testes visuais se necessário
     options.add_argument("--disable-gpu")
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")

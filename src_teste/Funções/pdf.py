@@ -18,8 +18,8 @@ except:
 # --- CENTRAL DE CONFIGURAÇÕES ---
 # Todas as URLs e configurações de layout ficam aqui para fácil manutenção.
 URLS = {
-    "LOGO_DOCOL": "https://docol65anos.com.br/temp/logo-docol.png",
-    "LOGO_NEO": "https://i.postimg.cc/bwbpYm6d/logo-removebg-preview.png"
+    "LOGO_DOCOL": "https://i.postimg.cc/8kXpy7rM/logo-docol.png",
+    "LOGO_NEO": "https://i.postimg.cc/jjqqgPv6/logo-neo.png"
 }
 LAYOUT_CONFIG = {
     "Y_POS_KPI": 28,
@@ -97,16 +97,6 @@ def grafico_tendencia(serie_atual: pd.Series) -> BytesIO:
                 markersize=4, 
                 color=cor_ano_atual)
 
-    # --- Linha do Ano Anterior ---
-    # if not serie_anterior.empty:
-    #     ax.plot(serie_anterior.index.month, serie_anterior.values, 
-    #             marker='x', 
-    #             linestyle=':', 
-    #             label='Saving Ano Anterior', 
-    #             markersize=4, 
-    #             color=cor_ano_anterior)
-
-    # --- Linha de tendência (calculada apenas para o Ano Atual) ---
     if len(serie_atual) >= 2:
         x_months = serie_atual.index.month
         y_values = serie_atual.values
@@ -175,7 +165,15 @@ def desenhar_tabela(pdf: FPDF, df: pd.DataFrame, title: str, x_start: float, y_s
                     alinhamento = 'R'
                 except (ValueError, TypeError):
                     texto_final = str(item) # Mantém o valor original se não for um número
-
+            elif col_name == 'saving_perc':
+                try:
+                    texto_final = f"{float(item):.3f}%"
+                    alinhamento = 'R'
+                except (ValueError, TypeError):
+                    texto_final = str(item) # Mantém o original se não for número
+            elif col_name == 'Variação':
+                alinhamento = 'R'
+            # --- FIM DA NOVA LÓGICA ---
             # Se a coluna for numérica (mas não monetária), alinha à direita
             elif pd.api.types.is_numeric_dtype(df[col_name]):
                 alinhamento = 'R'

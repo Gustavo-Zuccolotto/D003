@@ -28,14 +28,16 @@ from Componentes.botões import exibir_botao_voltar, criar_botao_padrao
 from Componentes.kpi import exibir_kpis
 from Estilo.customizar_estilos import carregar_estilos
 from Funções.integração_sheets import autenticar_google_sheets, salvar_dados_sheets, salvar_indicadores_sheets
+import base64
 
 
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
 }
-LOGO_DOCOL = "assets/logo_docol.png"
-LOGO_NEO = "assets/logo_neo.png"
+
+LOGO_DOCOL = "https://i.postimg.cc/8kXpy7rM/logo-docol.png"
+LOGO_NEO = "https://i.postimg.cc/jjqqgPv6/logo-neo.png"
 
 if 'modo' not in st.session_state:
     st.session_state.modo = "padrão"
@@ -65,40 +67,33 @@ if st.session_state.modo == "padrão":
         if criar_botao_padrao("Saving de Louças", "🚽", "loucas_button"):
             st.session_state.modo = 'louças'
             st.rerun()
-    st.markdown(f"""
-        <div style="display: flex; justify-content: center; align-items: center; gap: 35px; margin-top: 80px;">
-            <img src="{LOGO_DOCOL}" style="height: 70px;">
-            <img src="{LOGO_NEO}" style="height: 70px;">
+    st.markdown(
+        f"""
+        <div style="display:flex; justify-content:center; gap:30px;">
+            <img src="{LOGO_DOCOL}" width="150">
+            <img src="{LOGO_NEO}" width="120">
         </div>
-    """, unsafe_allow_html=True)
+        """,
+        unsafe_allow_html=True
+    )
     st.stop()
 
 # --- 3. TELA PRINCIPAL DA APLICAÇÃO ---
-# st.markdown(
-#     f"""
-#     <style>
-#         /* Seleciona o container principal do header */
-#         div[data-testid="stToolbar"] {{
-#             /* Adiciona as duas imagens como fundo */
-#             background-image: url("{LOGO_DOCOL}"), url("{LOGO_NEO}");
-            
-#             /* Impede que as imagens se repitam */
-#             background-repeat: no-repeat;
-            
-#             /* Posiciona as imagens: a primeira a 10px da esquerda, a segunda a 80px da esquerda */
-#             background-position: left 10px center, left 100px center;
-            
-#             /* Define o tamanho das imagens de fundo */
-#             background-size: 80px, 80px; /* Tamanho da LOGO_NEO, Tamanho da LOGO_DOCOL */
-            
-#             /* CRÍTICO: Adiciona um padding à esquerda para não sobrepor o conteúdo original do header */
-#             padding-left: 150px !important;
-#         }}
-#     </style>
-#     """,
-#     unsafe_allow_html=True,
-# )
-exibir_header_customizado()
+st.markdown(
+    f"""
+    <style>
+        div[data-testid="stToolbar"] {{
+            background-image: url("{LOGO_DOCOL}"), url("{LOGO_NEO}");
+            background-repeat: no-repeat;
+            background-position: left 10px center, left 100px center;
+            background-size: 80px, 80px;
+            padding-left: 190px !important; /* Aumentado para dar mais espaço */
+        }}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 modo = st.session_state.modo
 titulo = "🚰 Saving de Itens" if modo == 'itens' else "🚽 Saving de Louças"
 exibir_botao_voltar()
