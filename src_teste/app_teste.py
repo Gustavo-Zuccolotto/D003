@@ -22,7 +22,6 @@ from Funções.metricas_historico import (serie_saving_mensal,kpis_consolidados,
 from Funções.pdf import gerar_pdf_dashboard
 
 # Módulos de UI e outros]
-from Componentes.header import exibir_header_customizado
 from Funções.formatação import formatar_dataframe
 from Componentes.botões import exibir_botao_voltar, criar_botao_padrao
 from Componentes.kpi import exibir_kpis
