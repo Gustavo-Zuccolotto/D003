@@ -441,6 +441,7 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     df_anterior = coletar_indicadores(mes_anterior_nome, ano_anterior)
     if df_anterior.empty:
         print(f"⚠️ Não foi possível coletar dados para o mês anterior ({mes_anterior_nome}/{ano_anterior}). Variações não calculadas.")
+        df_anterior = pd.DataFrame(columns=df_atual.columns)
     
     df_resultado = df_atual.copy()
     df_resultado['Mês Ref. Anterior'] = MESES_MAP[mes_anterior_nome]

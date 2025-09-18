@@ -125,7 +125,7 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
 
     return df
 
-@st.cache_data
+# @st.cache_data
 def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, referencia, inputs_itens, compras_itens, mes_input, ano_input):
     # Define quais são os prefixos a serem buscados na planilha do Relatório Mensal
     df_processado = preparar_df_base(df_original, prefixos_material=('10', '11'))
@@ -136,6 +136,8 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
     # Normaliza a coluna código para conseguir fazer o merge e ter o match de informações
     inputs_itens['codigo'] = normalizar_codigo(inputs_itens['codigo'])
     compras_itens['codigo'] = normalizar_codigo(compras_itens['Código'])
+    referencia = referencia.rename(columns={'material': 'codigo', 'unamed8': 'principaismp'})
+    print(f"COLUNAS DO DATAFRAME 'referencia': {referencia.columns.tolist()}")
     referencia['codigo'] = normalizar_codigo(referencia['codigo'])
     # Padronização de nomenclatura
     compras_itens = compras_itens.rename(columns={'Preço Médio': 'preco_anterior'})
@@ -252,7 +254,7 @@ def calcular_saving_loucas_vetorizado(df: pd.DataFrame, df_indicadores: pd.DataF
 
     return df
 
-@st.cache_data
+# @st.cache_data
 def processar_loucas_refatorado(df_original: pd.DataFrame, dados_ref_loucas: pd.DataFrame, df_indicadores: pd.DataFrame) -> pd.DataFrame:
     df_processado = preparar_df_base(df_original, prefixos_material=('12'))
 

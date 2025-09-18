@@ -42,7 +42,7 @@ def _formatar_planilha_pos_salvamento(caminho_arquivo: Path, abas_para_formatar:
         print(f"Aviso: Não foi possível aplicar a formatação pós-salvamento. Erro: {e}")
 
 
-@st.cache_data
+# @st.cache_data
 def carregar_dados(arquivo):
     if arquivo is None: return pd.DataFrame()
     try:
@@ -52,7 +52,7 @@ def carregar_dados(arquivo):
         raise IOError(f"Erro ao ler o arquivo principal: {str(e)}")
 
 
-@st.cache_data
+# @st.cache_data
 def carregar_inputs_manuais(ano: int):
     base_path = Path("./Inputs_Manuais")
     file_path = base_path / f"Inputs_Manuais_{ano}.xlsx"
@@ -68,7 +68,7 @@ def carregar_inputs_manuais(ano: int):
         raise IOError(f"Erro ao ler o arquivo de inputs manuais '{file_path.name}': {str(e)}")
 
 
-@st.cache_data
+# @st.cache_data
 def carregar_referencia_itens(ref_file_path: Path):
     if not ref_file_path or not ref_file_path.exists(): raise FileNotFoundError(f"Arquivo de referência de Itens não encontrado: {ref_file_path}")
     try:
@@ -79,7 +79,7 @@ def carregar_referencia_itens(ref_file_path: Path):
         raise IOError(f"Erro ao ler o arquivo de referência de Itens: {str(e)}")
 
 
-@st.cache_data
+# @st.cache_data
 def carregar_dados_compras_ano_anterior(ano_anterior: int):
     base_path = Path("./Compras")
     file_path = base_path / f"Compras_{ano_anterior}.xlsx"
