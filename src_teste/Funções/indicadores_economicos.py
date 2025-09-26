@@ -455,10 +455,10 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
         nova_col = f"Variação LME - {col}"
         valor_atual = df_atual.iloc[0].get(col)
         valor_anterior = df_anterior.iloc[0].get(col)
-        df_resultado[nova_col] = (
-            (valor_atual * valor_dolar_atual) /
-            (valor_anterior * valor_dolar_anterior) - 1
-        )
+        if pd.notna(valor_atual) and pd.notna(valor_anterior) and pd.notna(valor_dolar_atual) and pd.notna(valor_dolar_anterior) and valor_anterior != 0 and valor_dolar_anterior != 0:
+            df_resultado[nova_col] = ((valor_atual * valor_dolar_atual) / (valor_anterior * valor_dolar_anterior)) - 1
+        else:
+            df_resultado[nova_col] = None
     colunas_variacao = ["Dólar", "Euro", "Paládio"]
     for col in colunas_variacao:
         valor_atual = df_atual.iloc[0].get(col)
