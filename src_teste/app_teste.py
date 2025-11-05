@@ -22,7 +22,7 @@ from Funções.manipulação_de_arquivos import (
 )
 # --- FIM DA ALTERAÇÃO ---
 from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
-from Funções.historico import carregar_historico_saving, ultimo_periodo
+from Funções.historico import carregar_historico_saving, ultimo_periodo, carregar_historico_consolidado
 from Funções.metricas_historico import (serie_saving_mensal,kpis_consolidados, top10_maiores_saving_perc, 
                                      top10_menores_saving_perc, metricas_centros, calcular_kpis_do_mes, serie_saving_mensal_ano_anterior)
 from Funções.pdf import gerar_pdf_dashboard
@@ -308,7 +308,7 @@ if not st.session_state.resultado.empty:
                     placeholder_mensagens.success(f"Relatório Excel salvo com sucesso em '{nome_arquivo_saving}'!")
 
                     # 2. GERAÇÃO E SALVAMENTO DO PDF (LÓGICA MOVIDA PARA CÁ)
-                    df_hist = carregar_historico_saving(caminho_arquivo_saving)
+                    df_hist = carregar_historico_consolidado(ano_input, modo) # <-- NOVA LINHA
                     if not df_hist.empty:
                         periodo_max = ultimo_periodo(df_hist)
                         kpis = kpis_consolidados(df_hist, periodo_max)
