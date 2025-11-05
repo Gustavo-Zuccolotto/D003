@@ -8,15 +8,15 @@ import numpy as np
 from datetime import datetime
 import streamlit as st
 from typing import Optional
+import tempfile  # <-- Pegamos do Código 1 (para o gráfico)
+import os        # <-- Pegamos do Código 1 (para o gráfico)
 
-# Tenta configurar a localização para o formato brasileiro
+# --- CONFIGURAÇÃO INICIAL (COMUM A AMBOS) ---
 try:
     locale.setlocale(locale.LC_ALL, 'pt_BR.UTF-8')
 except:
     locale.setlocale(locale.LC_ALL, 'Portuguese_Brazil.1252')
 
-# --- CENTRAL DE CONFIGURAÇÕES ---
-# Todas as URLs e configurações de layout ficam aqui para fácil manutenção.
 URLS = {
     "LOGO_DOCOL": "https://i.postimg.cc/8kXpy7rM/logo-docol.png",
     "LOGO_NEO": "https://i.postimg.cc/jjqqgPv6/logo-neo.png"
@@ -32,11 +32,13 @@ LAYOUT_CONFIG = {
     "LOGO_WIDTH": 25,
 }
 
+# --- FUNÇÕES DO CÓDIGO 2 (AS "BONITAS") ---
+
 @st.cache_data
 def carregar_logo(url: str) -> Optional[BytesIO]:
     """Baixa uma imagem e a mantém em cache para otimizar a performance."""
     try:
-        response = requests.get(url)
+        response = requests.get(url, timeout=5) # Adicionado timeout (boa prática)
         response.raise_for_status()
         return BytesIO(response.content)
     except requests.exceptions.RequestException as e:
@@ -44,14 +46,14 @@ def carregar_logo(url: str) -> Optional[BytesIO]:
         return None
 
 class PDF(FPDF):
+    """
+    Versão do CÓDIGO 2: Header e Footer mais completos.
+    """
     def header(self):
-        logo_docol = carregar_logo(URLS["LOGO_DOCOL"])
-        if logo_docol:
-            self.image(logo_docol, x=10, y=8, w=LAYOUT_CONFIG["LOGO_WIDTH"])
-        
-        logo_neo = carregar_logo(URLS["LOGO_NEO"])
-        if logo_neo:
-            self.image(logo_neo, x=40, y=8, w=LAYOUT_CONFIG["LOGO_WIDTH"])
+        # Usamos o método do Código 1 (string/URL) que é mais simples
+        # e evita erros com BytesIO na classe FPDF base.
+        self.image(URLS["LOGO_DOCOL"], x=10, y=8, w=LAYOUT_CONFIG["LOGO_WIDTH"])
+        self.image(URLS["LOGO_NEO"], x=40, y=8, w=LAYOUT_CONFIG["LOGO_WIDTH"])
 
         if hasattr(self, 'report_date') and self.report_date:
             self.set_font('Arial', 'B', 12)
@@ -67,34 +69,20 @@ class PDF(FPDF):
         self.cell(0, 10, f"Gerado em: {timestamp}", 0, 0, 'L')
         self.cell(0, 10, f'Página {self.page_no()}', 0, 0, 'R')
 
-
-# Em Funções/pdf.py
-import matplotlib.pyplot as plt
-import pandas as pd
-from io import BytesIO
-import numpy as np
-
-# A função inteira é fornecida para garantir que todas as partes estejam corretas.
 def grafico_tendencia(serie_atual: pd.Series) -> BytesIO:
-    """Cria o gráfico de linhas com a evolução do ano atual e do ano anterior."""
-    
-    # --- CORREÇÃO DEFINITIVA: Resetar o estilo do gráfico ---
-
-    # Mantém o figsize que corrige a sobreposição
-    fig, ax = plt.subplots(figsize=(9, 3.5)) 
-    
-    # Cores personalizadas
-    cor_ano_atual = 'deepskyblue'  
+    """
+    Versão do CÓDIGO 2: Gráfico bonito com linha de tendência.
+    """
+    fig, ax = plt.subplots(figsize=(9, 3.5))
+    cor_ano_atual = 'deepskyblue'
     cor_tendencia = 'red'
 
-    # --- Linha do Ano Atual ---
     if not serie_atual.empty:
-        # Voltando para a sintaxe explícita que é mais clara
-        ax.plot(serie_atual.index.month, serie_atual.values, 
-                marker='o', 
-                linestyle='-', 
-                label='Saving Ano Atual', 
-                markersize=4, 
+        ax.plot(serie_atual.index.month, serie_atual.values,
+                marker='o',
+                linestyle='-',
+                label='Saving Ano Atual',
+                markersize=4,
                 color=cor_ano_atual)
 
     if len(serie_atual) >= 2:
@@ -104,16 +92,15 @@ def grafico_tendencia(serie_atual: pd.Series) -> BytesIO:
         coeffs = np.polyfit(x_months, y_values, 1)
         trend_line = np.poly1d(coeffs)
         
-        ax.plot(x_months, trend_line(x_months), 
-                linestyle="--", 
-                color=cor_tendencia, 
+        ax.plot(x_months, trend_line(x_months),
+                linestyle="--",
+                color=cor_tendencia,
                 label='Linha de Tendência')
 
-    # --- Formatação e Layout ---
     ax.grid(True, linestyle='--', alpha=0.5)
     ax.set_xticks(range(1, 13))
-    ax.set_xticklabels(['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'], 
-                      rotation=0, ha="center", fontsize=8)
+    ax.set_xticklabels(['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'],
+                       rotation=0, ha="center", fontsize=8)
     ax.set_xlim(0.5, 12.5)
     ax.tick_params(axis='y', labelsize=8)
     ax.set_ylabel("Valor do Saving", fontsize=9)
@@ -127,7 +114,9 @@ def grafico_tendencia(serie_atual: pd.Series) -> BytesIO:
     return buf
 
 def desenhar_tabela(pdf: FPDF, df: pd.DataFrame, title: str, x_start: float, y_start: float, width: float):
-    """Desenha uma tabela, com uma mensagem customizada caso esteja vazia."""
+    """
+    Versão do CÓDIGO 2: Tabela bonita que formata moeda e percentual.
+    """
     pdf.set_xy(x_start, y_start)
     pdf.set_font('Arial', 'B', 8)
     pdf.cell(width, 7, title, 0, 1, 'C')
@@ -140,12 +129,23 @@ def desenhar_tabela(pdf: FPDF, df: pd.DataFrame, title: str, x_start: float, y_s
     pdf.set_font('Arial', 'B', 7)
     pdf.set_fill_color(220, 220, 220)
     
-    num_cols = len(df.columns)
-    col_width = width / num_cols if num_cols > 0 else width
-    
+    # --- CORREÇÃO DE LÓGICA DAS COLUNAS (do Código 1) ---
+    # O Código 2 estava dividindo o espaço igualmente, o que fica feio.
+    # Vamos usar a lógica de divisão de colunas do Código 1, que é melhor.
+    col_widths = []
+    if len(df.columns) == 3: # Top 10
+        col_widths = [width * 0.20, width * 0.55, width * 0.25]
+    elif len(df.columns) == 2: # Variação
+        col_widths = [width * 0.70, width * 0.30]
+    elif len(df.columns) == 5: # Métricas Centro
+        col_widths = [width * 0.15, width * 0.20, width * 0.25, width * 0.25, width * 0.15]
+    else: # Fallback
+        col_widths = [width / len(df.columns)] * len(df.columns)
+    # --- FIM DA CORREÇÃO ---
+
     pdf.set_x(x_start)
-    for col in df.columns:
-        pdf.cell(col_width, 6, str(col), 1, 0, 'C', fill=True)
+    for i, col in enumerate(df.columns):
+        pdf.cell(col_widths[i], 6, str(col), 1, 0, 'C', fill=True)
     pdf.ln()
 
     pdf.set_font('Arial', '', 7)
@@ -153,44 +153,43 @@ def desenhar_tabela(pdf: FPDF, df: pd.DataFrame, title: str, x_start: float, y_s
     alternar_cor = True
     for _, row in df.iterrows():
         pdf.set_x(x_start)
-        for col_name, item in row.items():
+        for i, (col_name, item) in enumerate(row.items()):
             
             texto_final = str(item)
-            alinhamento = 'L' # Alinhamento padrão à esquerda
+            alinhamento = 'L'
 
-            # Se a coluna for monetária, formata e alinha à direita
-            if col_name in ['Saving Total', 'Valor Consolidado']:
+            if col_name in ['Saving Total', 'Valor Consolidado', 'Saving', 'Valor']:
                 try:
                     texto_final = f"R$ {locale.format_string('%.2f', float(item), grouping=True)}"
                     alinhamento = 'R'
                 except (ValueError, TypeError):
-                    texto_final = str(item) # Mantém o valor original se não for um número
-            elif col_name == 'saving_perc':
+                    pass
+            elif col_name == 'saving_perc' or '%' in col_name:
                 try:
                     texto_final = f"{float(item):.3f}%"
                     alinhamento = 'R'
                 except (ValueError, TypeError):
-                    texto_final = str(item) # Mantém o original se não for número
+                    pass
             elif col_name == 'Variação':
                 alinhamento = 'R'
-            # --- FIM DA NOVA LÓGICA ---
-            # Se a coluna for numérica (mas não monetária), alinha à direita
             elif pd.api.types.is_numeric_dtype(df[col_name]):
                 alinhamento = 'R'
+                
+            # Truncar texto longo (do Código 1)
+            if 'Desc' in col_name and len(texto_final) > 40:
+                texto_final = texto_final[:38] + '...'
 
-            pdf.cell(col_width, 5, texto_final, 1, 0, alinhamento, fill=alternar_cor)
+            pdf.cell(col_widths[i], 5, texto_final, 1, 0, alinhamento, fill=alternar_cor)
 
         pdf.ln()
         alternar_cor = not alternar_cor
 
-from typing import Optional # Adicione este import no topo do seu arquivo
 
 def desenhar_kpis(pdf: FPDF, x: float, y: float, label: str, value: str, variacao: Optional[float] = None) -> float:
     """
-    Desenha um KPI com seu rótulo, valor e uma variação percentual opcional com cor.
+    Versão do CÓDIGO 2: Estética de KPI limpa, sem caixas.
     """
     line_height = 4.5
-    # Desenha o rótulo e o valor principal como antes
     pdf.set_xy(x, y)
     pdf.set_font('Arial', '', 9)
     pdf.multi_cell(50, line_height, label, 0, 'L')
@@ -198,87 +197,114 @@ def desenhar_kpis(pdf: FPDF, x: float, y: float, label: str, value: str, variaca
     pdf.set_font('Arial', 'B', 9)
     pdf.multi_cell(35, line_height, value, 0, 'R')
     
-    # --- LÓGICA ADICIONADA: DESENHA A VARIAÇÃO ---
+    y_final = y + (line_height * 1.5) # Posição Y se não houver variação
+
     if variacao is not None:
-        # Define a cor: verde para positivo/zero, vermelho para negativo
-        if variacao >= 0:
-            pdf.set_text_color(0, 100, 0) # Verde escuro
-            texto_variacao = f"(+{variacao:.2f}%)"
-        else:
-            pdf.set_text_color(220, 20, 60) # Vermelho carmesim
-            texto_variacao = f"({variacao:.2f}%)"
-        
-        # Posiciona a variação ao lado do valor principal
-        valor_width = pdf.get_string_width(value)
-        pdf.set_xy(x + 50 + 35 - valor_width - 25, y + line_height + 0.5) # Um pouco abaixo e à direita
-        pdf.set_font('Arial', 'I', 7)
-        pdf.cell(25, line_height, texto_variacao, 0, 0, 'R')
+        try:
+            variacao_float = float(variacao)
+            if variacao_float >= 0:
+                pdf.set_text_color(0, 100, 0) # Verde escuro
+                texto_variacao = f"(+{variacao_float:.2f}%)"
+            else:
+                pdf.set_text_color(220, 20, 60) # Vermelho carmesim
+                texto_variacao = f"({variacao_float:.2f}%)"
+            
+            valor_width = pdf.get_string_width(value)
+            # Posição ajustada para alinhar à direita
+            pdf.set_xy(x + 50, y + line_height + 0.5) 
+            pdf.set_font('Arial', 'I', 7)
+            pdf.cell(35, line_height, texto_variacao, 0, 0, 'R')
+            
+            y_final = y + (line_height * 2.5) # Posição Y com variação
+        except (ValueError, TypeError):
+            pass # Ignora se a variação não for um número
 
-        # Importante: reseta a cor do texto para preto
-        pdf.set_text_color(0, 0, 0)
+        pdf.set_text_color(0, 0, 0) # Reseta a cor
 
-    return y + line_height + 1.5
+    return y_final # Retorna o Y ajustado
 
-# Em Funções/pdf.py
+# --- FUNÇÃO PRINCIPAL UNIFICADA ---
 
 def gerar_pdf_dashboard(
-    kpis: dict, 
+    kpis: dict,
     serie_grafico: pd.Series,
-    # serie_grafico_anterior: pd.Series, 
-    df_top_maiores: pd.DataFrame, 
-    df_top_menores: pd.DataFrame, 
-    df_variacao: pd.DataFrame, 
-    df_metricas_centro: pd.DataFrame, 
+    df_top_maiores: pd.DataFrame,
+    df_top_menores: pd.DataFrame,
+    df_variacao: pd.DataFrame,
+    df_metricas_centro: pd.DataFrame,
     report_date: Optional[str] = None
 ) -> bytes:
-    """Função principal que monta o PDF completo com todos os elementos."""
+    """
+    Função principal que monta o PDF.
+    - Usa a ESTRUTURA e ESTÉTICA do Código 2.
+    - Usa as CORREÇÕES de robustez (tempfile, .get) do Código 1.
+    """
     pdf = PDF(orientation='L', unit='mm', format='A4')
     pdf.report_date = report_date
     pdf.add_page()
     
     y_pos_left = LAYOUT_CONFIG["Y_POS_KPI"]
     
-    # Lista de todos os KPIs a serem exibidos
+    # --- CORREÇÃO DE ROBUSTEZ (DO CÓDIGO 1) ---
+    # Usamos .get() para evitar o erro de 'KeyError' (que fazia o Código 2 travar).
+    # Se a chave não existir, ele usa '0' (para números) ou 'N/A' (para texto).
+    # Isso explica por que o Código 1 mostrava 'N/A'. Seus dados não tinham as chaves!
+    
     kpi_items = [
-        ("V. Total Consolidado", f"R$ {locale.format_string('%.2f', kpis['valor_total_consolidado'], grouping=True)}"),
-        ("Qtd. Total Consolidada", locale.format_string('%d', kpis['quantidade_total'], grouping=True)),
-        ("Preço Médio Global", f"R$ {locale.format_string('%.2f', kpis['preco_medio_global'], grouping=True)}"),
-        ("Saving Mensal", f"R$ {locale.format_string('%.2f', kpis['valor_total_saving'], grouping=True)}"),
-        # --- NOVO: KPI de Saving Acumulado (YTD) ---
-        ("Saving Acumulado", f"R$ {locale.format_string('%.2f', kpis.get('saving_ytd_atual', 0), grouping=True)}"),
+        ("V. Total Consolidado", f"R$ {locale.format_string('%.2f', kpis.get('valor_total_consolidado', 0), grouping=True)}"),
+        ("Qtd. Total Consolidada", locale.format_string('%d', kpis.get('quantidade_total', 0), grouping=True)),
+        ("Preço Médio Global", f"R$ {locale.format_string('%.2f', kpis.get('preco_medio_global', 0), grouping=True)}"),
+        # Chave do Código 2 ('valor_total_saving') vs Chave do Código 1 ('saving_mes_str')
+        # Vamos aceitar ambas, priorizando a do Código 2:
+        ("Saving Mensal", f"R$ {locale.format_string('%.2f', kpis.get('valor_total_saving', kpis.get('saving_mes_str', 0)), grouping=True)}"),
+        ("Saving Acumulado", f"R$ {locale.format_string('%.2f', kpis.get('saving_ytd_atual', kpis.get('saving_ytd_str', 0)), grouping=True)}"),
         ("Saving Acumulado (Ano Ant.)", f"R$ {locale.format_string('%.2f', kpis.get('saving_ytd_anterior', 0), grouping=True)}"),
-        # --- FIM DO NOVO KPI ---
-        ("Saving Médio %", f"{locale.format_string('%.2f', kpis['media_saving_perc'], grouping=True)}%"),
-        ("Índice Confiabilidade", f"{locale.format_string('%.1f', kpis['indice_confiabilidade'], grouping=True)}%"),
+        ("Saving Médio %", f"{locale.format_string('%.2f', kpis.get('media_saving_perc', 0), grouping=True)}%"),
+        ("Índice Confiabilidade", f"{locale.format_string('%.1f', kpis.get('indice_confiabilidade', 0), grouping=True)}%"),
         ("Itens com Saving", str(kpis.get('itens_com_saving', 'N/A'))),
         ("Itens Totais", str(kpis.get('itens_total', 'N/A'))),
     ]
 
     # Loop para desenhar cada KPI
     for label, value in kpi_items:
-        # --- LÓGICA CONDICIONAL ADICIONADA ---
-        # Se o KPI for o de Saving Acumulado, adicionamos a variação
+        variacao = None # Reset
         if label == "Saving Acumulado":
-            y_pos_left = desenhar_kpis(
-                pdf, 10, y_pos_left, label, value, 
-                variacao=kpis.get('variacao_saving_ytd') # Passa o argumento extra
-            )
-        else:
-            # Para todos os outros KPIs, chamamos a função normalmente
-            y_pos_left = desenhar_kpis(pdf, 10, y_pos_left, label, value)
-            
-    # O resto da função continua exatamente igual
-    chart_buf = grafico_tendencia(serie_grafico)
-    pdf.image(chart_buf, x=100, y=LAYOUT_CONFIG["Y_POS_CHART"], w=185)
+            # Usamos .get() aqui também para segurança
+            variacao = kpis.get('variacao_saving_ytd') 
 
+        y_pos_left = desenhar_kpis(
+            pdf, 10, y_pos_left, label, value, variacao=variacao
+        )
+        
+    # --- CORREÇÃO DO GRÁFICO (DO CÓDIGO 1) ---
+    # O Código 2 passava 'chart_buf' (BytesIO) direto, o que quebra o FPDF.
+    # O Código 1 usa 'tempfile' para salvar em disco e passar o NOME do arquivo.
+    chart_buf = grafico_tendencia(serie_grafico)
+    
+    temp_file = None
+    try:
+        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
+        temp_file.write(chart_buf.getvalue())
+        temp_file.close() 
+
+        # Passa o NOME (string), não o objeto BytesIO
+        pdf.image(temp_file.name, x=100, y=LAYOUT_CONFIG["Y_POS_CHART"], w=185) 
+        
+    finally:
+        if temp_file and os.path.exists(temp_file.name):
+            os.remove(temp_file.name) # Limpa o arquivo
+    # --- FIM DA CORREÇÃO DO GRÁFICO ---
+
+    # Desenho das tabelas (usando a função "bonita" do Código 2)
     table_width = LAYOUT_CONFIG["TABLE_WIDTH_SMALL"]
     margin = LAYOUT_CONFIG["TABLE_MARGIN"]
     y_pos_tables = LAYOUT_CONFIG["Y_POS_TABLES_TOP"]
     
     desenhar_tabela(pdf, df_top_maiores, "Top 10 Maiores Saving %", 10, y_pos_tables, table_width)
     desenhar_tabela(pdf, df_top_menores, "Top 10 Menores Saving %", 10 + table_width + margin, y_pos_tables, table_width)
-    desenhar_tabela(pdf, df_variacao, "Variação Indicadores", 10 + 2 * (table_width + margin), y_pos_tables, table_width)
+    desenhar_tabela(pdf, df_variacao, f"Variação Indicadores ({report_date})", 10 + 2 * (table_width + margin), y_pos_tables, table_width)
 
-    desenhar_tabela(pdf, df_metricas_centro, "Métricas por Centro", 10, LAYOUT_CONFIG["Y_POS_TABLE_BOTTOM"], LAYOUT_CONFIG["TABLE_FULL_WIDTH"])
+    desenhar_tabela(pdf, df_metricas_centro, f"Métricas por Centro ({report_date})", 10, LAYOUT_CONFIG["Y_POS_TABLE_BOTTOM"], LAYOUT_CONFIG["TABLE_FULL_WIDTH"])
 
-    return bytes(pdf.output())
+    # Usamos o método de output do Código 1, que é o correto para bytes
+    return pdf.output(dest='S').encode('latin-1')

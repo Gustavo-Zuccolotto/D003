@@ -56,6 +56,10 @@ def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
     print("[DEBUG] Concluído: excluir_sucata_e_beneficiamento.")
     return df_final
 
+# Em: Funções/processamento_de_dados.py
+
+# Em: Funções/processamento_de_dados.py
+
 def normalizar_quantidades(df_filtrado: pd.DataFrame, df_conversao: pd.DataFrame) -> pd.DataFrame:
     """
     Converte a coluna 'Quantidade' para uma 'Quantidade_Convertida'
@@ -67,22 +71,20 @@ def normalizar_quantidades(df_filtrado: pd.DataFrame, df_conversao: pd.DataFrame
         print("[DEBUG] Concluído: normalizar_quantidades (DataFrame vazio).")
         return df_filtrado
         
-    # Nomes das colunas
-    COL_UNIDADE = 'Unidade de medida' # Coluna no "Completo" (Corrigido)
-    COL_QUANTIDADE = 'Quantidade' # Coluna no "Completo"
+    COL_UNIDADE = 'Unidade de medida' 
+    COL_QUANTIDADE = 'Quantidade' 
     
-    # Nomes das colunas da planilha de conversão (baseado no utils.py)
     COL_CONV_MATERIAL = "Material"
     COL_CONV_UNIDADE_DE = "De: Unidade"
     COL_CONV_FATOR = "Para: Qtd."
 
-    # 1. Dicionário de unidades simples (padrão 1:1 ou conversão direta)
+    # 1. Dicionário de unidades simples (Chaves já estão em maiúsculas)
     CONVERSOES_SIMPLES = {
         'MIL': 1000, 'CT': 100, 'TON': 1000, 'M': 1, 'UN': 1, 'MI': 1000,
-        'KG': 1, 'PC': 1, 'M2': 1, 'M3': 1, 'L': 1, 'G': 1, 'TO': 1000, 'PAR': 1
+        'KG': 1, 'PC': 1, 'M2': 1, 'M3': 1, 'L': 1, 'G': 1, 'TO': 1000, 'PAR': 1, 'BB': 1
     }
     
-    df = df_filtrado.copy()
+    df = df_filtrado.copy() 
     
     if COL_UNIDADE not in df.columns:
         st.error(f"Erro fatal: A coluna '{COL_UNIDADE}' não foi encontrada no arquivo 'Completo'.")
@@ -92,52 +94,80 @@ def normalizar_quantidades(df_filtrado: pd.DataFrame, df_conversao: pd.DataFrame
         st.error(f"Erro fatal: A coluna '{COL_QUANTIDADE}' não foi encontrada no arquivo 'Completo'.")
         st.stop()
         
-    # Converte quantidade para numérico, tratando erros
     df[COL_QUANTIDADE] = pd.to_numeric(df[COL_QUANTIDADE], errors='coerce').fillna(0)
     
     # Prepara o mapa de conversão complexa para consulta rápida
     if not df_conversao.empty:
         df_conversao[COL_CONV_MATERIAL] = df_conversao[COL_CONV_MATERIAL].astype(str)
+        
+        df_conversao[COL_CONV_UNIDADE_DE] = (
+            df_conversao[COL_CONV_UNIDADE_DE]
+            .astype(str)
+            .str.strip()
+            .str.upper()
+        )
+        
         df_conversao_map = df_conversao.set_index(
             [COL_CONV_MATERIAL, COL_CONV_UNIDADE_DE]
         )[COL_CONV_FATOR]
     else:
         df_conversao_map = pd.Series()
 
+    # --- INÍCIO DO DEBUG DE CAMINHO ---
+    # Usamos sets para rastrear pares (Material, Unidade) únicos
+    simples_encontrados = set()
+    complexos_encontrados = set()
+    erros_encontrados = set()
+    # --- FIM DO DEBUG DE CAMINHO ---
+
     def get_fator(row):
-        unidade = str(row[COL_UNIDADE]).strip()
-        material = str(row['Material']).strip() # Material já é string (normalizado na func anterior)
+        unidade = str(row[COL_UNIDADE]).strip().upper()
+        material = str(row['Material']).strip()
+        tupla_item = (material, unidade) # Chave única
         
         # 1. Tenta conversão simples
         if unidade in CONVERSOES_SIMPLES:
+            simples_encontrados.add(tupla_item) # Rastreia Caminho 1
             return CONVERSOES_SIMPLES[unidade]
             
-        # 2. Tenta conversão complexa (pelo mapa)
+        # 2. Tenta conversão complexa
         try:
-            # Acessa o mapa pré-construído
-            return df_conversao_map.loc[(material, unidade)]
+            fator = df_conversao_map.loc[(material, unidade)]
+            complexos_encontrados.add(tupla_item) # Rastreia Caminho 2
+            return fator # Retorna o objeto "sujo" (ex: 301 Name:...)
         except KeyError:
-            pass # Vai para o erro
+            erros_encontrados.add(tupla_item) # Rastreia Erros
+            pass 
             
-        # 3. Erro: Se chegou aqui, a unidade não é simples e não está no mapa
+        # 3. Erro
         raise ValueError(f"ERRO: O item {material} com a unidade '{unidade}' precisa ser cadastrado na Planilha de Conversão.")
 
-    # Aplicar a função para obter o fator
     try:
         print("[DEBUG] ...aplicando get_fator (pode demorar)...")
         df['fator'] = df.apply(get_fator, axis=1)
         print("[DEBUG] ...get_fator concluído.")
     except ValueError as e:
-        st.error(str(e)) # Mostra o erro claro no Streamlit
-        st.stop()       # Para a execução do app
+        st.error(str(e)) 
+        st.stop()
+        
+    # --- INÍCIO DO RELATÓRIO DE DEBUG DE CAMINHO ---
+    st.info("DEBUG: Análise dos Caminhos de Conversão de Unidade")
     
-    # 3. Calcular a quantidade final
+    st.write("Caminho 1 (Simples - Dicionário):")
+    st.dataframe(pd.DataFrame(list(simples_encontrados), columns=['Material', 'Unidade']))
+    
+    st.write("Caminho 2 (Complexo - Planilha de Conversão):")
+    st.dataframe(pd.DataFrame(list(complexos_encontrados), columns=['Material', 'Unidade']))
+    
+    if erros_encontrados:
+        st.error("Caminho 3 (ERRO - Não encontrado em lugar nenhum):")
+        st.dataframe(pd.DataFrame(list(erros_encontrados), columns=['Material', 'Unidade']))
+    # --- FIM DO RELATÓRIO DE DEBUG DE CAMINHO ---
+        
     df['Quantidade_Convertida'] = df[COL_QUANTIDADE] * df['fator']
     
     print("[DEBUG] Concluído: normalizar_quantidades.")
     return df
-
-# --- FIM DAS NOVAS FUNÇÕES ---
 
 
 def normalizar_codigo(series: pd.Series) -> pd.Series:
@@ -153,7 +183,7 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     print("[DEBUG] Iniciando preparar_df_base...")
     df = df_filtrado_e_normalizado.copy()
 
-    # --- CORREÇÃO: Normalização segura + filtro robusto ---
+    # ... (código de normalização do Material) ...
     df['Material'] = (
         df['Material']
         .astype(str)
@@ -161,24 +191,28 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         .str.replace(r'\D+', '', regex=True)
         .str.lstrip('0')
     )
-
-    # Filtra com segurança: remove NaN e strings vazias
     mask_valido = df['Material'].notna() & (df['Material'] != '')
-    df = df[mask_valido].copy()
-    # --- FIM DA CORREÇÃO ---
-
+    df = df[mask_valido].copy() # <-- CORRIGIDO
     if df.empty:
         print("[DEBUG] AVISO: Nenhum material válido após filtro em preparar_df_base.")
         return pd.DataFrame()
 
     # Garante que as colunas sejam numéricas
     df['Valor líquido'] = pd.to_numeric(df['Valor líquido'], errors='coerce').fillna(0)
+
+    # --- INÍCIO DA CORREÇÃO DEFINITIVA ---
+    # "Achata" a coluna, pegando apenas os valores numéricos brutos.
+    # Isso remove o "Name: Para: Qtd..." que quebra o pd.to_numeric
+    df['Quantidade_Convertida'] = df['Quantidade_Convertida'].values
+    # --- FIM DA CORREÇÃO DEFINITIVA ---
+
+    # Esta linha agora vai funcionar corretamente
     df['Quantidade_Convertida'] = pd.to_numeric(df['Quantidade_Convertida'], errors='coerce').fillna(0)
 
     # Agrupamento
     agrupado = df.groupby(['Material', 'Descrição do item', 'Centro'], as_index=False).agg(
         valor_liquido=('Valor líquido', 'sum'),
-        quantidade=('Quantidade_Convertida', 'sum'),
+        quantidade=('Quantidade_Convertida', 'sum'), # Isto agora somará 3612
     )
 
     # Preço sem imposto
@@ -188,7 +222,6 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         0.0
     )
 
-    # Renomeia colunas
     agrupado = agrupado.rename(columns={
         'Material': 'codigo',
         'Descrição do item': 'descricao_item',
@@ -376,7 +409,7 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
 
 
 # --- FUNÇÃO MODIFICADA (Ordem do pipeline corrigida) ---
-@st.cache_data
+# @st.cache_data
 def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, referencia, inputs_itens, compras_itens, mes_input, ano_input, df_conversao): # NOVO PARÂMETRO
     
     print("\n--- INICIANDO processar_itens_refatorado ---")
@@ -392,15 +425,55 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
     # A coluna 'Material' já está normalizada pela função anterior
     condicao_itens = df_filtrado['Material'].str.startswith(prefixos_itens)
     df_itens_filtrados = df_filtrado[condicao_itens].copy()
+    # --- INÍCIO DO DEBUG - CHECKPOINT 1 ---
+    debug_item_1 = df_itens_filtrados[df_itens_filtrados['Material'].str.contains("10051652000")].copy()
+    if not debug_item_1.empty:
+        st.info("DEBUG CHECKPOINT 1: PÓS-FILTRO (Dados Brutos)")
+        st.write("Aqui, a 'Quantidade' deve ser a original (ex: 12) e a 'Unidade de medida' também (ex: RL).")
+        st.dataframe(debug_item_1[['Material', 'Quantidade', 'Unidade de medida', 'Valor líquido']])
+    # --- FIM DO DEBUG - CHECKPOINT 1 ---
 
     # 3. Normalizar Quantidades (APENAS dos itens filtrados)
     print(f"[DEBUG-ITENS] Etapa 3: Normalizando quantidades de {len(df_itens_filtrados)} linhas...")
     df_normalizado = normalizar_quantidades(df_itens_filtrados, df_conversao)
+    # ...
+    print(f"[DEBUG-ITENS] Etapa 3: Normalizando quantidades de {len(df_itens_filtrados)} linhas...")
+    # --- INÍCIO DA CORREÇÃO ---
+    # "Achata" a coluna complexa, pegando apenas os valores brutos.
+    df_normalizado['Quantidade_Convertida'] = df_normalizado['Quantidade_Convertida'].values
+    # --- FIM DA CORREÇÃO -
+
+    # --- INÍCIO DO DEBUG - CHECKPOINT 2 (VERSÃO MELHORADA) ---
+    debug_item_2_group = df_normalizado[df_normalizado['Material'].str.contains("10051652000")].copy()
+    if not debug_item_2_group.empty:
+        st.info("DEBUG CHECKPOINT 2: PÓS-NORMALIZAÇÃO (PRÉ-AGRUPAMENTO)")
+        st.write("Mostrando *todas* as transações para este item. Se houver devoluções, a 'Quantidade' original pode ser negativa.")
+        # Mostra todas as linhas individuais
+        st.dataframe(debug_item_2_group[['Material', 'Quantidade', 'Unidade de medida', 'fator', 'Quantidade_Convertida', 'Valor líquido']])
+        
+        st.write("Soma de verificação (o que o GroupBy fará):")
+        # Mostra a soma que o groupby está prestes a fazer
+        st.dataframe(debug_item_2_group.groupby('Material').agg(
+            Qtd_Convertida_SOMA=('Quantidade_Convertida', 'sum'),
+            Valor_Liquido_SOMA=('Valor líquido', 'sum')
+        ))
+    # --- FIM DO DEBUG - CHECKPOINT 2 (VERSÃO MELHORADA) ---
+
+    # 4. Preparar/Agrupar Base...
     
     # 4. Preparar/Agrupar Base (agora SÓ agrupa)
     print(f"[DEBUG-ITENS] Etapa 4: Agrupando {len(df_normalizado)} linhas (preparar_df_base)...")
     df_processado = preparar_df_base(df_normalizado) # Não precisa mais de prefixos_material
     # --- FIM DO PIPELINE CORRIGIDO ---
+    # --- INÍCIO DO DEBUG - CHECKPOINT 3 ---
+    debug_item_3 = df_processado[df_processado['codigo'].str.contains("10051652000")].copy()
+    if not debug_item_3.empty:
+        st.info("DEBUG CHECKPOINT 3: PÓS-AGRUPAMENTO (FINAL)")
+        st.write("Esta é a 'quantidade' que vai para o relatório. Deve ser 3612.")
+        st.dataframe(debug_item_3[['codigo', 'descricao_item', 'centro', 'quantidade', 'valor_liquido', 'preco_sem_imposto']])
+    else:
+        st.error("DEBUG CHECKPOINT 3: ERRO! O item '10051652000' desapareceu ANTES do agrupamento.")
+    # --- FIM DO DEBUG - CHECKPOINT 3 ---
 
     if df_processado.empty:
         st.warning("Nenhum item com prefixo '10' ou '11' encontrado para o período (após filtros).")

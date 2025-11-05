@@ -63,7 +63,7 @@ def carregar_planilha_conversao(arquivo_upload):
     
     # --- Mapeamento das colunas REAIS do arquivo (baseado na imagem) ---
     COL_MATERIAL_RAW = "Material" 
-    COL_UNIDADE_DE_RAW = "Unidade de medida do pedido.1" # A segunda coluna 'Unidade de medida do pedido' (ex: MIL)
+    COL_UNIDADE_DE_RAW = "Unidade de medida do pedido" # A segunda coluna 'Unidade de medida do pedido' (ex: MIL)
     COL_FATOR_RAW = "Conversão na unidade de medida básica" # (ex: 1000)
     
     # --- Nomes FINAIS que o resto do app espera ---
@@ -99,8 +99,14 @@ def carregar_planilha_conversao(arquivo_upload):
         # --- ETAPA DE TRANSFORMAÇÃO ---
         
         # 1. Extrai o código do material (ex: 80015993000) de "PILOTO VULCANIZADO (80015993000)"
-        df_conversao[COL_MATERIAL_FINAL] = df_conversao[COL_MATERIAL_RAW].str.extract(r'\((\d+)\)')[0]
-        
+        # 1. Normaliza o código do material usando a MESMA regra do arquivo principal
+        # Remove letras, zeros à esquerda, e parênteses.
+        df_conversao[COL_MATERIAL_FINAL] = (
+            df_conversao[COL_MATERIAL_RAW]
+            .astype(str)
+            .str.replace(r'\D+', '', regex=True) # Remove tudo que não for dígito
+            .str.lstrip('0')                     # Remove zeros à esquerda
+        )        
         # 2. Converte a coluna de fator para numérico
         df_conversao[COL_FATOR_FINAL] = pd.to_numeric(
             df_conversao[COL_FATOR_RAW], errors='coerce'
