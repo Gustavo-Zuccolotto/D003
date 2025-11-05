@@ -14,11 +14,17 @@ print("--- DEBUG: st.set_page_config executado ---")
 
 # Módulos refatorados: apenas as funções principais são importadas.
 from Funções.processamento_de_dados import processar_itens_refatorado, processar_loucas_refatorado, obter_indicadores
-from Funções.manipulação_de_arquivos import carregar_dados, carregar_inputs_manuais, carregar_referencia_itens, carregar_dados_compras_ano_anterior, carregar_historico_indicadores, salvar_relatorio_excel_completo
+# --- ALTERAÇÃO: Importar carregar_planilha_conversao ---
+from Funções.manipulação_de_arquivos import (
+    carregar_dados, carregar_inputs_manuais, carregar_referencia_itens, 
+    carregar_dados_compras_ano_anterior, carregar_historico_indicadores, 
+    salvar_relatorio_excel_completo, carregar_planilha_conversao
+)
+# --- FIM DA ALTERAÇÃO ---
 from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
 from Funções.historico import carregar_historico_saving, ultimo_periodo
 from Funções.metricas_historico import (serie_saving_mensal,kpis_consolidados, top10_maiores_saving_perc, 
-                                        top10_menores_saving_perc, metricas_centros, calcular_kpis_do_mes, serie_saving_mensal_ano_anterior)
+                                     top10_menores_saving_perc, metricas_centros, calcular_kpis_do_mes, serie_saving_mensal_ano_anterior)
 from Funções.pdf import gerar_pdf_dashboard
 
 # Módulos de UI e outros]
@@ -106,12 +112,21 @@ with st.container(border=True):
         mes_input_nome = st.selectbox("📆 Selecione o mês", list(MESES_MAP.keys()), index=datetime.now().month - 1)
     with col_data2:
         ano_input = st.number_input("🗓️ Informe o ano", min_value=2020, max_value=2100, value=datetime.now().year)
-    main_file = st.file_uploader("📤 Carregue o relatório principal aqui", type=["xlsx", "xls"])
+    
+    main_file = st.file_uploader("📤 Carregue o relatório principal aqui (Completo)", type=["xlsx", "xls"])
+    
+    # --- ALTERAÇÃO: Aceita Excel (xlsx, xls) e CSV ---
+    arquivo_conversao = st.file_uploader("🔃 Carregue a Planilha de Conversão (Excel ou CSV)", type=["xlsx", "xls", "csv"])
+    # --- FIM DA ALTERAÇÃO ---
 
 # --- PROCESSAMENTO PRINCIPAL (SÓ OCORRE APÓS CARREGAR ARQUIVO) ---
-if main_file:
+if main_file and arquivo_conversao: # --- ALTERAÇÃO: Verifica os dois arquivos ---
     try:
         dados_principais = carregar_dados(main_file)
+        # --- ALTERAÇÃO: Carregar o arquivo de conversão ---
+        df_conversao = carregar_planilha_conversao(arquivo_conversao)
+        # --- FIM DA ALTERAÇÃO ---
+        
     except (ValueError, IOError) as e:
         st.error(f"❌ Erro ao carregar o arquivo principal: {e}")
         st.stop()
@@ -159,6 +174,7 @@ if main_file:
                 start_time = time.time()
                 # --- ETAPA DE PROCESSAMENTO ---
                 if modo == 'itens':
+                    # --- ALTERAÇÃO: Passar df_conversao ---
                     resultado = processar_itens_refatorado(
                         df_original=dados_filtrados,
                         df_indicadores=df_indicadores,
@@ -167,14 +183,19 @@ if main_file:
                         inputs_itens=inputs_itens,
                         compras_itens=compras_ano_anterior,
                         mes_input=mes_input_nome,
-                        ano_input=ano_input
+                        ano_input=ano_input,
+                        df_conversao=df_conversao # NOVO PARÂMETRO
                     )
+                    # --- FIM DA ALTERAÇÃO ---
                 elif modo == 'louças':
+                    # --- ALTERAÇÃO: Passar df_conversao ---
                     resultado = processar_loucas_refatorado(
                         df_original=dados_filtrados,
                         dados_ref_loucas=compras_ano_anterior,
-                        df_indicadores=df_indicadores
+                        df_indicadores=df_indicadores,
+                        df_conversao=df_conversao # NOVO PARÂMETRO
                     )
+                    # --- FIM DA ALTERAÇÃO ---
 
                 end_time = time.time()
                 st.session_state.resultado = resultado
@@ -352,11 +373,11 @@ if not st.session_state.resultado.empty:
                 df_indicadores_atuais = getattr(st.session_state, 'df_indicadores', None)
                 if df_indicadores_atuais is not None and not df_indicadores_atuais.empty:
                     salvar_indicadores_sheets(planilha, df_indicadores_atuais)
-                    st.success("Dados e indicadores econômicos enviados para o Google Sheets!")
+                    st.success("Dados e indicadores econômômicos enviados para o Google Sheets!")
                 else:
                     st.success("Dados enviados para o Google Sheets!")
             except Exception as e:
-                 st.error(f"Erro ao salvar no Google Sheets: {e}")
+                st.error(f"Erro ao salvar no Google Sheets: {e}")
 
 # --- SEÇÃO: Dashboard Histórico (Independente) ---
 if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo:
@@ -364,9 +385,9 @@ if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo
     
     st.write("### Dashboard Histórico")
 
-       
+        
     #BOTÃO DE PDF REMOVIDO
-                
+            
     # O restante do código que exibe o dashboard na tela continua o mesmo
     df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
     if df_hist.empty:
@@ -453,4 +474,10 @@ if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo
 
 else:
     if main_file:
-        st.info("Clique no botão 'Processar Saving' para iniciar a análise.")
+        # --- ALTERAÇÃO: Mensagem atualizada para incluir o arquivo de conversão ---
+        if not arquivo_conversao:
+            st.info("Aguardando o upload da Planilha de Conversão...")
+        else:
+            st.info("Clique no botão 'Processar Saving' para iniciar a análise.")
+    elif not main_file:
+        st.info("Aguardando o upload do relatório principal...")

@@ -52,6 +52,76 @@ def carregar_dados(arquivo):
         raise IOError(f"Erro ao ler o arquivo principal: {str(e)}")
 
 
+# --- FUNÇÃO MODIFICADA ---
+# @st.cache_data
+def carregar_planilha_conversao(arquivo_upload):
+    """
+    Carrega o arquivo de conversão de unidades (Excel ou CSV) e o normaliza.
+    Extrai o código do material de parênteses e usa as colunas corretas.
+    """
+    if arquivo_upload is None: return pd.DataFrame()
+    
+    # --- Mapeamento das colunas REAIS do arquivo (baseado na imagem) ---
+    COL_MATERIAL_RAW = "Material" 
+    COL_UNIDADE_DE_RAW = "Unidade de medida do pedido.1" # A segunda coluna 'Unidade de medida do pedido' (ex: MIL)
+    COL_FATOR_RAW = "Conversão na unidade de medida básica" # (ex: 1000)
+    
+    # --- Nomes FINAIS que o resto do app espera ---
+    COL_MATERIAL_FINAL = "Material"
+    COL_UNIDADE_DE_FINAL = "De: Unidade"
+    COL_FATOR_FINAL = "Para: Qtd."
+
+    try:
+        # Verifica a extensão do arquivo
+        nome_arquivo = arquivo_upload.name
+        if nome_arquivo.endswith('.csv'):
+            df_conversao = pd.read_csv(
+                arquivo_upload,
+                dtype={COL_MATERIAL_RAW: str}, # Lê a coluna de material como string
+                decimal=',',
+                sep=';',
+                keep_default_na=False
+            )
+        elif nome_arquivo.endswith(('.xls', '.xlsx')):
+            df_conversao = pd.read_excel(
+                arquivo_upload,
+                dtype={COL_MATERIAL_RAW: str}, # Lê a coluna de material como string
+                keep_default_na=False
+            )
+        else:
+            raise IOError("Formato de arquivo de conversão não suportado. Use .csv ou .xlsx.")
+
+        # Validação das colunas REAIS
+        colunas_necessarias = [COL_MATERIAL_RAW, COL_UNIDADE_DE_RAW, COL_FATOR_RAW]
+        if not all(col in df_conversao.columns for col in colunas_necessarias):
+            raise IOError(f"O arquivo de conversão não contém as colunas esperadas: {colunas_necessarias}. Colunas encontradas: {df_conversao.columns.tolist()}")
+            
+        # --- ETAPA DE TRANSFORMAÇÃO ---
+        
+        # 1. Extrai o código do material (ex: 80015993000) de "PILOTO VULCANIZADO (80015993000)"
+        df_conversao[COL_MATERIAL_FINAL] = df_conversao[COL_MATERIAL_RAW].str.extract(r'\((\d+)\)')[0]
+        
+        # 2. Converte a coluna de fator para numérico
+        df_conversao[COL_FATOR_FINAL] = pd.to_numeric(
+            df_conversao[COL_FATOR_RAW], errors='coerce'
+        )
+        
+        # 3. Renomeia a coluna de unidade (ex: 'MIL')
+        df_conversao[COL_UNIDADE_DE_FINAL] = df_conversao[COL_UNIDADE_DE_RAW]
+
+        # 4. Remove linhas onde a extração ou conversão falhou
+        df_conversao.dropna(subset=[COL_MATERIAL_FINAL, COL_FATOR_FINAL, COL_UNIDADE_DE_FINAL], inplace=True)
+
+        # 5. Retorna APENAS as colunas renomeadas e limpas que o app espera
+        df_final = df_conversao[[COL_MATERIAL_FINAL, COL_UNIDADE_DE_FINAL, COL_FATOR_FINAL]].copy()
+        
+        return df_final
+        
+    except Exception as e:
+        raise IOError(f"Erro ao ler o arquivo de conversão: {e}")
+# --- FIM DA FUNÇÃO MODIFICADA ---
+
+
 # @st.cache_data
 def carregar_inputs_manuais(ano: int):
     base_path = Path("./Inputs_Manuais")
@@ -139,7 +209,7 @@ def salvar_relatorio_excel_completo(
         df_resultado_mes_clean = df_resultado_mes.copy()
         for col in ['valor_liquido_total', 'preco_sem_imposto', 'ref_merc', 'preco_anterior', 'saving', 'saving_perc']:
              if col in df_resultado_mes_clean.columns:
-                df_resultado_mes_clean[col] = pd.to_numeric(df_resultado_mes_clean[col], errors='coerce')
+                 df_resultado_mes_clean[col] = pd.to_numeric(df_resultado_mes_clean[col], errors='coerce')
         
         # Lógica para remover o mês atual do histórico se ele já existir (prevenindo duplicatas)
         if not df_resultado_mes_clean.empty:
@@ -175,76 +245,3 @@ def salvar_relatorio_excel_completo(
         
     except Exception as e:
         raise IOError(f"Erro ao salvar o relatório completo: {e}")
-
-# def salvar_relatorio_excel_completo(
-#     caminho_arquivo: Path, 
-#     df_resultado_mes: pd.DataFrame, 
-#     nome_aba_mes: str,
-#     df_historico_indicadores: pd.DataFrame
-# ):
-#     """
-#     Salva o relatório em duas fases: primeiro os dados, depois a formatação.
-#     """
-#     try:
-#         dados_existentes = {}
-#         if caminho_arquivo.exists():
-#             with pd.ExcelFile(caminho_arquivo) as xls:
-#                 for sheet_name in xls.sheet_names:
-#                     dados_existentes[sheet_name] = pd.read_excel(xls, sheet_name=sheet_name)
-        
-#         df_historico_saving = dados_existentes.get('historico', pd.DataFrame())
-        
-#         cols_to_format = ['valor_liquido_total', 'preco_sem_imposto', 'ref_merc', 'preco_anterior', 'saving', 'saving_perc']
-
-#         if not df_historico_saving.empty:
-#             # --- INÍCIO DA CORREÇÃO DEFINITIVA ---
-#             # Limpa manualmente as colunas que podem ter sido lidas como texto formatado (ex: "R$ 1.234,56")
-#             cols_currency_to_clean = ['valor_liquido_total', 'preco_sem_imposto', 'ref_merc', 'preco_anterior', 'saving']
-#             for col in cols_currency_to_clean:
-#                 if col in df_historico_saving.columns:
-#                     # Converte para string, remove R$, espaços, pontos (milhar) e substitui vírgula (decimal) por ponto
-#                     df_historico_saving[col] = df_historico_saving[col].astype(str).str.replace('R$', '', regex=False).str.strip().str.replace('.', '', regex=False).str.replace(',', '.', regex=False)
-
-#             # Agora, converte todas as colunas formatáveis para numérico. A conversão funcionará.
-#             for col in cols_to_format:
-#                 if col in df_historico_saving.columns:
-#                     df_historico_saving[col] = pd.to_numeric(df_historico_saving[col], errors='coerce')
-#             # --- FIM DA CORREÇÃO DEFINITIVA ---
-
-#         df_resultado_mes_fmt = df_resultado_mes.copy()
-#         for col in cols_to_format:
-#             if col in df_resultado_mes_fmt.columns:
-#                 df_resultado_mes_fmt[col] = pd.to_numeric(df_resultado_mes_fmt[col], errors='coerce')
-        
-#         if not df_historico_saving.empty:
-#             df_historico_saving['data'] = pd.to_datetime(df_historico_saving['data'], errors='coerce')
-#         if not df_resultado_mes_fmt.empty:
-#             periodo_atual = pd.to_datetime(df_resultado_mes_fmt['data']).iloc[0].to_period('M')
-#             if not df_historico_saving.empty:
-#                 df_historico_saving = df_historico_saving[pd.to_datetime(df_historico_saving['data']).dt.to_period('M') != periodo_atual]
-
-#         df_historico_final = pd.concat([df_historico_saving, df_resultado_mes_fmt], ignore_index=True)
-        
-#         if not df_historico_final.empty:
-#             df_historico_final['data'] = pd.to_datetime(df_historico_final['data'], errors='coerce')
-#             df_historico_final.dropna(subset=['data'], inplace=True)
-#             df_historico_final = df_historico_final.sort_values(by='data', ascending=True)
-
-#         if 'saving_perc' in df_historico_final.columns:
-#             df_historico_final['saving_perc'] /= 100.0
-#         if 'saving_perc' in df_resultado_mes_fmt.columns:
-#             df_resultado_mes_fmt['saving_perc'] /= 100.0
-
-#         dados_existentes[nome_aba_mes] = df_resultado_mes_fmt
-#         dados_existentes['historico'] = df_historico_final
-#         dados_existentes['indicadores'] = df_historico_indicadores
-
-#         with pd.ExcelWriter(caminho_arquivo, engine='openpyxl', datetime_format='YYYY-MM-DD') as writer:
-#             for sheet_name, df_sheet in dados_existentes.items():
-#                 df_sheet.to_excel(writer, sheet_name=sheet_name, index=False)
-        
-#         abas_a_formatar = list(dados_existentes.keys())
-#         _formatar_planilha_pos_salvamento(caminho_arquivo, abas_a_formatar)
-        
-#     except Exception as e:
-#         raise IOError(f"Erro ao salvar o relatório completo: {e}")
