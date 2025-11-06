@@ -60,25 +60,20 @@ def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
 
 # Em: Funções/processamento_de_dados.py
 
-def normalizar_quantidades(df_filtrado: pd.DataFrame, df_conversao: pd.DataFrame) -> pd.DataFrame:
+# Em: Funções/processamento_de_dados.py
+
+def normalizar_quantidades(df_filtrado: pd.DataFrame, mapa_conversao: dict) -> pd.DataFrame: # <-- Parâmetro agora é um dict
     """
     Converte a coluna 'Quantidade' para uma 'Quantidade_Convertida'
-    usando unidades simples e a planilha de conversão.
-    (Esta função agora só recebe itens JÁ filtrados por prefixo '10','11' ou '12')
+    usando unidades simples e o dicionário de conversão.
     """
-    print("[DEBUG] Iniciando normalizar_quantidades...")
+    print("[DEBUG] Iniciando normalizar_quantidades (LÓGICA DE DICIONÁRIO)")
     if df_filtrado.empty:
-        print("[DEBUG] Concluído: normalizar_quantidades (DataFrame vazio).")
         return df_filtrado
         
     COL_UNIDADE = 'Unidade de medida' 
     COL_QUANTIDADE = 'Quantidade' 
     
-    COL_CONV_MATERIAL = "Material"
-    COL_CONV_UNIDADE_DE = "De: Unidade"
-    COL_CONV_FATOR = "Para: Qtd."
-
-    # 1. Dicionário de unidades simples (Chaves já estão em maiúsculas)
     CONVERSOES_SIMPLES = {
         'MIL': 1000, 'CT': 100, 'TON': 1000, 'M': 1, 'UN': 1, 'MI': 1000,
         'KG': 1, 'PC': 1, 'M2': 1, 'M3': 1, 'L': 1, 'G': 1, 'TO': 1000, 'PAR': 1, 'BB': 1
@@ -96,50 +91,27 @@ def normalizar_quantidades(df_filtrado: pd.DataFrame, df_conversao: pd.DataFrame
         
     df[COL_QUANTIDADE] = pd.to_numeric(df[COL_QUANTIDADE], errors='coerce').fillna(0)
     
-    # Prepara o mapa de conversão complexa para consulta rápida
-    if not df_conversao.empty:
-        df_conversao[COL_CONV_MATERIAL] = df_conversao[COL_CONV_MATERIAL].astype(str)
-        
-        df_conversao[COL_CONV_UNIDADE_DE] = (
-            df_conversao[COL_CONV_UNIDADE_DE]
-            .astype(str)
-            .str.strip()
-            .str.upper()
-        )
-        
-        df_conversao_map = df_conversao.set_index(
-            [COL_CONV_MATERIAL, COL_CONV_UNIDADE_DE]
-        )[COL_CONV_FATOR]
-    else:
-        df_conversao_map = pd.Series()
-
-    # --- INÍCIO DO DEBUG DE CAMINHO ---
-    # Usamos sets para rastrear pares (Material, Unidade) únicos
-    simples_encontrados = set()
-    complexos_encontrados = set()
+    # --- O BLOCO INTEIRO DE CRIAÇÃO DE MAPA FOI REMOVIDO DAQUI ---
+    
     erros_encontrados = set()
-    # --- FIM DO DEBUG DE CAMINHO ---
 
     def get_fator(row):
         unidade = str(row[COL_UNIDADE]).strip().upper()
         material = str(row['Material']).strip()
-        tupla_item = (material, unidade) # Chave única
+        tupla_item = (material, unidade) # Chave para o dicionário
         
         # 1. Tenta conversão simples
         if unidade in CONVERSOES_SIMPLES:
-            simples_encontrados.add(tupla_item) # Rastreia Caminho 1
             return CONVERSOES_SIMPLES[unidade]
             
-        # 2. Tenta conversão complexa
-        try:
-            fator = df_conversao_map.loc[(material, unidade)]
-            complexos_encontrados.add(tupla_item) # Rastreia Caminho 2
-            return fator # Retorna o objeto "sujo" (ex: 301 Name:...)
-        except KeyError:
-            erros_encontrados.add(tupla_item) # Rastreia Erros
-            pass 
-            
+        # 2. Tenta conversão complexa (AGORA USANDO O DICIONÁRIO)
+        fator = mapa_conversao.get(tupla_item) # <-- MUDANÇA PRINCIPAL
+        
+        if fator is not None and pd.notna(fator):
+            return fator # <-- Retorna um NÚMERO LIMPO! (ex: 301)
+        
         # 3. Erro
+        erros_encontrados.add(tupla_item)
         raise ValueError(f"ERRO: O item {material} com a unidade '{unidade}' precisa ser cadastrado na Planilha de Conversão.")
 
     try:
@@ -147,27 +119,19 @@ def normalizar_quantidades(df_filtrado: pd.DataFrame, df_conversao: pd.DataFrame
         df['fator'] = df.apply(get_fator, axis=1)
         print("[DEBUG] ...get_fator concluído.")
     except ValueError as e:
+        if erros_encontrados:
+             st.error("Caminho 3 (ERRO - Não encontrado em lugar nenhum):")
+             st.dataframe(pd.DataFrame(list(erros_encontrados), columns=['Material', 'Unidade']))
         st.error(str(e)) 
         st.stop()
         
-    # --- INÍCIO DO RELATÓRIO DE DEBUG DE CAMINHO ---
-    st.info("DEBUG: Análise dos Caminhos de Conversão de Unidade")
-    
-    st.write("Caminho 1 (Simples - Dicionário):")
-    st.dataframe(pd.DataFrame(list(simples_encontrados), columns=['Material', 'Unidade']))
-    
-    st.write("Caminho 2 (Complexo - Planilha de Conversão):")
-    st.dataframe(pd.DataFrame(list(complexos_encontrados), columns=['Material', 'Unidade']))
-    
-    if erros_encontrados:
-        st.error("Caminho 3 (ERRO - Não encontrado em lugar nenhum):")
-        st.dataframe(pd.DataFrame(list(erros_encontrados), columns=['Material', 'Unidade']))
-    # --- FIM DO RELATÓRIO DE DEBUG DE CAMINHO ---
-        
+    # Esta multiplicação agora usa NÚMEROS LIMPOS (ex: 12 * 301)
     df['Quantidade_Convertida'] = df[COL_QUANTIDADE] * df['fator']
     
     print("[DEBUG] Concluído: normalizar_quantidades.")
     return df
+
+    
 
 
 def normalizar_codigo(series: pd.Series) -> pd.Series:

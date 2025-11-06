@@ -10,49 +10,64 @@ def serie_saving_mensal(df: pd.DataFrame) -> pd.Series:
 def kpi_num_produtos(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> tuple[int, int]:
     if df.empty:
         return 0, 0
-    df_valid = df.dropna(subset=['item_id']).copy()
-    total_acumulado = df_valid['item_id'].nunique()
+    
+    # --- CORREÇÃO ---
+    # Troca 'item_id' por 'codigo'
+    df_valid = df.dropna(subset=['codigo']).copy()
+    total_acumulado = df_valid['codigo'].nunique()
+    # --- FIM DA CORREÇÃO ---
+    
     if periodo_max is None:
         return 0, total_acumulado
     df_mes = df_valid[df_valid['data'].dt.to_period('M') == periodo_max.to_period('M')]
-    total_mes = df_mes['item_id'].nunique()
+    
+    # --- CORREÇÃO ---
+    # Troca 'item_id' por 'codigo'
+    total_mes = df_mes['codigo'].nunique()
+    # --- FIM DA CORREÇÃO ---
+    
     return total_mes, total_acumulado
 
 def top10_maiores_saving(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> pd.DataFrame:
     if df.empty or periodo_max is None:
-        return pd.DataFrame(columns=['item_id', 'saving'])
+        return pd.DataFrame(columns=['codigo', 'descricao_item', 'saving'])
     df_mes = df[df['data'].dt.to_period('M') == periodo_max.to_period('M')]
     df_mes = df_mes.dropna(subset=['saving'])
-    rank = (df_mes.groupby('item_id')['saving']
-                 .sum(min_count=1)
-                 .sort_values(ascending=False)
-                 .head(10)
-                 .reset_index())
+
+    # --- CORREÇÃO ---
+    # Troca 'item_id' por ['codigo', 'descricao_item']
+    # Garante que está somando 'saving' e não 'saving_perc_numeric'
+    rank = (df_mes.groupby(['codigo', 'descricao_item'])['saving'] 
+                .sum(min_count=1)
+                .sort_values(ascending=False)
+                .head(10)
+                .reset_index())
+    # --- FIM DA CORREÇÃO ---
     return rank
 
 def top10_menores_saving(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> pd.DataFrame:
     if df.empty or periodo_max is None:
-        return pd.DataFrame(columns=['item_id', 'saving'])
+        return pd.DataFrame(columns=['codigo', 'descricao_item', 'saving'])
     df_mes = df[df['data'].dt.to_period('M') == periodo_max.to_period('M')]
     df_mes = df_mes.dropna(subset=['saving'])
-    rank = (df_mes.groupby('item_id')['saving']
-                 .sum(min_count=1)
-                 .sort_values(ascending=True)
-                 .head(10)
-                 .reset_index())
+    
+    # --- CORREÇÃO ---
+    # Troca 'item_id' por ['codigo', 'descricao_item']
+    rank = (df_mes.groupby(['codigo', 'descricao_item'])['saving']
+                .sum(min_count=1)
+                .sort_values(ascending=True)
+                .head(10)
+                .reset_index())
+    # --- FIM DA CORREÇÃO ---
     return rank
 
 # Adicione esta função em Funções/metricas_historico.py
-
 def serie_saving_mensal_ano_anterior(df: pd.DataFrame, periodo_max: pd.Timestamp) -> pd.Series:
     """Calcula a série de saving mensal para o ano anterior ao período máximo."""
     if df.empty or periodo_max is None:
         return pd.Series(dtype='float64')
 
-    # Calcula o ano anterior com base no período máximo
     ano_anterior = periodo_max.year - 1
-    
-    # Filtra o DataFrame para conter apenas os dados do ano anterior
     df_ano_anterior = df[df['data'].dt.year == ano_anterior].copy()
     
     if df_ano_anterior.empty:
@@ -64,16 +79,13 @@ def serie_saving_mensal_ano_anterior(df: pd.DataFrame, periodo_max: pd.Timestamp
 
 
 # Em Funções/metricas_historico.py
-
 def kpis_consolidados(df_hist: pd.DataFrame, periodo_max: pd.Timestamp) -> dict:
     """
     Calcula KPIs YTD e chama a função central para os KPIs do mês.
     Usado principalmente pelo Dashboard Histórico e PDF.
     """
-    # Dicionário final de KPIs
     kpis_finais = {}
 
-    # --- LÓGICA YTD (permanece a mesma) ---
     df_hist['saving'] = pd.to_numeric(df_hist['saving'], errors='coerce').fillna(0)
     
     inicio_ano_atual = periodo_max.replace(month=1, day=1)
@@ -94,20 +106,14 @@ def kpis_consolidados(df_hist: pd.DataFrame, periodo_max: pd.Timestamp) -> dict:
     else: variacao = 0.0
     kpis_finais['variacao_saving_ytd'] = variacao
     
-    # --- CÁLCULOS PARA O MÊS ATUAL ---
-    # Filtra os dados do mês inteiro
     df_mes_inteiro = df_hist[df_hist['data'].dt.to_period('M') == periodo_max.to_period('M')].copy()
     
-    # Chama a função central para calcular os KPIs do mês
     kpis_mensais = calcular_kpis_do_mes(df_mes_inteiro)
-    
-    # Adiciona os KPIs mensais ao dicionário final
     kpis_finais.update(kpis_mensais)
     
     return kpis_finais
 
 # Adicione esta NOVA função em Funções/metricas_historico.py
-
 def calcular_kpis_do_mes(df_mes: pd.DataFrame) -> dict:
     """
     Recebe um DataFrame JÁ FILTRADO para um mês e calcula os KPIs mensais.
@@ -115,17 +121,14 @@ def calcular_kpis_do_mes(df_mes: pd.DataFrame) -> dict:
     """
     kpis = {}
     
-    # Garante que as colunas para cálculo sejam numéricas
     df_mes['saving'] = pd.to_numeric(df_mes['saving'], errors='coerce').fillna(0)
     df_mes['saving_perc'] = pd.to_numeric(df_mes['saving_perc'], errors='coerce').fillna(0)
     df_mes['ref_merc'] = pd.to_numeric(df_mes['ref_merc'], errors='coerce').fillna(0)
 
-    # Cálculos dos KPIs
     kpis['valor_total_saving'] = df_mes['saving'].sum()
     kpis['valor_total_consolidado'] = df_mes['valor_liquido_total'].sum()
     kpis['quantidade_total'] = df_mes['quantidade'].sum()
 
-    # Média de saving_perc apenas dos itens que tiveram saving
     df_com_saving = df_mes[df_mes['saving'] != 0]
     kpis['media_saving_perc'] = df_com_saving['saving_perc'].mean() if not df_com_saving.empty else 0
 
@@ -134,12 +137,11 @@ def calcular_kpis_do_mes(df_mes: pd.DataFrame) -> dict:
     else:
         kpis['preco_medio_global'] = 0
 
-    # LÓGICA UNIFICADA E CORRETA DO ÍNDICE DE CONFIABILIDADE
     total_itens = df_mes.shape[0]
     itens_com_referencia = (df_mes['ref_merc'] != 0).sum()
 
     kpis['itens_total'] = total_itens
-    kpis['itens_com_saving'] = itens_com_referencia # "Itens com saving" = Itens com base de cálculo
+    kpis['itens_com_saving'] = itens_com_referencia 
     kpis['itens_sem_saving'] = total_itens - itens_com_referencia
 
     if total_itens > 0:
@@ -152,38 +154,44 @@ def calcular_kpis_do_mes(df_mes: pd.DataFrame) -> dict:
 def top10_maiores_saving_perc(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> pd.DataFrame:
     """Top 10 itens com maior saving_perc"""
     if df.empty or periodo_max is None:
-        return pd.DataFrame(columns=['item_id', 'saving_perc'])
+        return pd.DataFrame(columns=['codigo', 'descricao_item', 'saving_perc'])
     df_mes = df[df['data'].dt.to_period('M') == periodo_max.to_period('M')]
     df_mes = df_mes.dropna(subset=['saving_perc'])
     
-    # Converte saving_perc para numérico, ignorando valores não numéricos
     df_mes['saving_perc_numeric'] = pd.to_numeric(df_mes['saving_perc'], errors='coerce')
     df_mes = df_mes.dropna(subset=['saving_perc_numeric'])
     
-    rank = (df_mes.groupby('item_id')['saving_perc_numeric']
-                 .mean()
-                 .sort_values(ascending=False)
-                 .head(10)
-                 .reset_index())
+    # --- CORREÇÃO ---
+    # Troca 'item_id' por ['codigo', 'descricao_item']
+    rank = (df_mes.groupby(['codigo', 'descricao_item'])['saving_perc_numeric']
+                .mean()
+                .sort_values(ascending=False)
+                .head(10)
+                .reset_index())
+    # --- FIM DA CORREÇÃO ---
+    
     rank = rank.rename(columns={'saving_perc_numeric': 'saving_perc'})
     return rank
 
 def top10_menores_saving_perc(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> pd.DataFrame:
     """Top 10 itens com menor saving_perc"""
     if df.empty or periodo_max is None:
-        return pd.DataFrame(columns=['item_id', 'saving_perc'])
+        return pd.DataFrame(columns=['codigo', 'descricao_item', 'saving_perc'])
     df_mes = df[df['data'].dt.to_period('M') == periodo_max.to_period('M')]
     df_mes = df_mes.dropna(subset=['saving_perc'])
     
-    # Converte saving_perc para numérico, ignorando valores não numéricos
     df_mes['saving_perc_numeric'] = pd.to_numeric(df_mes['saving_perc'], errors='coerce')
     df_mes = df_mes.dropna(subset=['saving_perc_numeric'])
     
-    rank = (df_mes.groupby('item_id')['saving_perc_numeric']
-                 .mean()
-                 .sort_values(ascending=True)
-                 .head(10)
-                 .reset_index())
+    # --- CORREÇÃO ---
+    # Troca 'item_id' por ['codigo', 'descricao_item']
+    rank = (df_mes.groupby(['codigo', 'descricao_item'])['saving_perc_numeric']
+                .mean()
+                .sort_values(ascending=True)
+                .head(10)
+                .reset_index())
+    # --- FIM DA CORREÇÃO ---
+    
     rank = rank.rename(columns={'saving_perc_numeric': 'saving_perc'})
     return rank
 
@@ -200,21 +208,20 @@ def metricas_centros(df: pd.DataFrame, periodo_max: pd.Timestamp | None) -> pd.D
     df_mes['valor_liquido_total'] = pd.to_numeric(df_mes['valor_liquido_total'], errors='coerce').fillna(0)
     df_mes['quantidade'] = pd.to_numeric(df_mes['quantidade'], errors='coerce').fillna(0)
 
+    # --- CORREÇÃO ---
+    # Troca 'item_id' por 'codigo' para contar itens únicos
     metricas = df_mes.groupby('centro').agg({
-        'item_id': 'nunique',
+        'codigo': 'nunique',
         'saving': 'sum',
         'valor_liquido_total': 'sum',
         'quantidade': 'sum'
     }).reset_index()
+    # --- FIM DA CORREÇÃO ---
     
     metricas.columns = ['Centro', 'Número de Itens', 'Saving Total', 'Valor Consolidado', 'Quantidade Consolidada']
     
-    # 2. Convert 'Centro' to numeric to ensure correct sorting
     metricas['Número de Itens'] = metricas['Número de Itens'].astype(int)
     metricas['Centro'] = pd.to_numeric(metricas['Centro'], errors='coerce')
-    
-    # 3. Now, sort the DataFrame by the 'Centro' column
-    # The 'inplace=True' argument modifies the DataFrame directly
     metricas.sort_values('Centro', ascending=True, inplace=True)
     
     return metricas

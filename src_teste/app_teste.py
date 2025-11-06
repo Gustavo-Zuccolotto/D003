@@ -120,16 +120,17 @@ with st.container(border=True):
     # --- FIM DA ALTERAÇÃO ---
 
 # --- PROCESSAMENTO PRINCIPAL (SÓ OCORRE APÓS CARREGAR ARQUIVO) ---
-if main_file and arquivo_conversao: # --- ALTERAÇÃO: Verifica os dois arquivos ---
+if main_file and arquivo_conversao: 
     try:
-        dados_principais = carregar_dados(main_file)
-        # --- ALTERAÇÃO: Carregar o arquivo de conversão ---
-        df_conversao = carregar_planilha_conversao(arquivo_conversao)
-        # --- FIM DA ALTERAÇÃO ---
-        
+            dados_principais = carregar_dados(main_file)
+            
+            # --- ALTERAÇÃO: Agora carrega como um dict (mapa) ---
+            mapa_conversao = carregar_planilha_conversao(arquivo_conversao)
+            # --- FIM DA ALTERAÇÃO ---
+            
     except (ValueError, IOError) as e:
-        st.error(f"❌ Erro ao carregar o arquivo principal: {e}")
-        st.stop()
+            st.error(f"❌ Erro ao carregar o arquivo principal: {e}")
+            st.stop()
 
     centros = dados_principais['Centro'].unique().astype(str)
     centros_sel = st.multiselect("Selecione os centros:", centros, default=centros)
@@ -184,7 +185,7 @@ if main_file and arquivo_conversao: # --- ALTERAÇÃO: Verifica os dois arquivos
                         compras_itens=compras_ano_anterior,
                         mes_input=mes_input_nome,
                         ano_input=ano_input,
-                        df_conversao=df_conversao # NOVO PARÂMETRO
+                        df_conversao=mapa_conversao # NOVO PARÂMETRO
                     )
                     # --- FIM DA ALTERAÇÃO ---
                 elif modo == 'louças':
@@ -193,7 +194,7 @@ if main_file and arquivo_conversao: # --- ALTERAÇÃO: Verifica os dois arquivos
                         df_original=dados_filtrados,
                         dados_ref_loucas=compras_ano_anterior,
                         df_indicadores=df_indicadores,
-                        df_conversao=df_conversao # NOVO PARÂMETRO
+                        df_conversao=mapa_conversao # NOVO PARÂMETRO
                     )
                     # --- FIM DA ALTERAÇÃO ---
 
@@ -299,7 +300,8 @@ if not st.session_state.resultado.empty:
                     df_indicadores_atuais = st.session_state.df_indicadores
                     historico_atualizado = atualizar_historico_indicadores(historico_antigo, df_indicadores_atuais)
 
-                    salvar_relatorio_excel_completo(
+                    # Captura o dataframe histórico completo que acabou de ser salvo
+                    df_historico_para_pdf = salvar_relatorio_excel_completo(
                         caminho_arquivo=caminho_arquivo_saving,
                         df_resultado_mes=st.session_state.resultado,
                         nome_aba_mes=nome_aba_mes,
@@ -308,7 +310,7 @@ if not st.session_state.resultado.empty:
                     placeholder_mensagens.success(f"Relatório Excel salvo com sucesso em '{nome_arquivo_saving}'!")
 
                     # 2. GERAÇÃO E SALVAMENTO DO PDF (LÓGICA MOVIDA PARA CÁ)
-                    df_hist = carregar_historico_consolidado(ano_input, modo) # <-- NOVA LINHA
+                    df_hist = df_historico_para_pdf # <-- CORREÇÃO: Usa os dados de Setembro
                     if not df_hist.empty:
                         periodo_max = ultimo_periodo(df_hist)
                         kpis = kpis_consolidados(df_hist, periodo_max)

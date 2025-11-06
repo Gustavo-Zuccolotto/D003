@@ -54,17 +54,25 @@ def carregar_dados(arquivo):
 
 # --- FUNÇÃO MODIFICADA ---
 # @st.cache_data
+# Em: Funções/manipulação_de_arquivos.py
+
+# @st.cache_data # Mantenha comentado por enquanto
 def carregar_planilha_conversao(arquivo_upload):
     """
     Carrega o arquivo de conversão de unidades (Excel ou CSV) e o normaliza.
-    Extrai o código do material de parênteses e usa as colunas corretas.
+    Retorna um DICIONÁRIO (mapa) para consulta rápida.
     """
-    if arquivo_upload is None: return pd.DataFrame()
+    if arquivo_upload is None: return {} # Retorna um dicionário vazio
     
-    # --- Mapeamento das colunas REAIS do arquivo (baseado na imagem) ---
-    COL_MATERIAL_RAW = "Material" 
-    COL_UNIDADE_DE_RAW = "Unidade de medida do pedido" # A segunda coluna 'Unidade de medida do pedido' (ex: MIL)
-    COL_FATOR_RAW = "Conversão na unidade de medida básica" # (ex: 1000)
+    # --- Mapeamento das colunas REAIS do arquivo ---
+    COL_MATERIAL_RAW = "Material"
+    
+    # --- CORREÇÃO BASEADA NA SUA ÚLTIMA MUDANÇA ---
+    # Agora que você renomeou a coluna no Excel, lemos a que não tem ".1"
+    COL_UNIDADE_DE_RAW = "Unidade de medida do pedido" 
+    # --- FIM DA CORREÇÃO ---
+    
+    COL_FATOR_RAW = "Conversão na unidade de medida básica" 
     
     # --- Nomes FINAIS que o resto do app espera ---
     COL_MATERIAL_FINAL = "Material"
@@ -77,15 +85,13 @@ def carregar_planilha_conversao(arquivo_upload):
         if nome_arquivo.endswith('.csv'):
             df_conversao = pd.read_csv(
                 arquivo_upload,
-                dtype={COL_MATERIAL_RAW: str}, # Lê a coluna de material como string
-                decimal=',',
-                sep=';',
-                keep_default_na=False
+                dtype={COL_MATERIAL_RAW: str},
+                decimal=',', sep=';', keep_default_na=False
             )
         elif nome_arquivo.endswith(('.xls', '.xlsx')):
             df_conversao = pd.read_excel(
                 arquivo_upload,
-                dtype={COL_MATERIAL_RAW: str}, # Lê a coluna de material como string
+                dtype={COL_MATERIAL_RAW: str},
                 keep_default_na=False
             )
         else:
@@ -98,34 +104,46 @@ def carregar_planilha_conversao(arquivo_upload):
             
         # --- ETAPA DE TRANSFORMAÇÃO ---
         
-        # 1. Extrai o código do material (ex: 80015993000) de "PILOTO VULCANIZADO (80015993000)"
-        # 1. Normaliza o código do material usando a MESMA regra do arquivo principal
-        # Remove letras, zeros à esquerda, e parênteses.
+        # 1. Extrai o código do material (ex: 10051652000) de "(10051652000)"
         df_conversao[COL_MATERIAL_FINAL] = (
             df_conversao[COL_MATERIAL_RAW]
             .astype(str)
-            .str.replace(r'\D+', '', regex=True) # Remove tudo que não for dígito
-            .str.lstrip('0')                     # Remove zeros à esquerda
-        )        
+            .str.extract(r'\((\d+)\)')[0] # Pega "10051652000" e ignora "0.05", "602" etc.
+            .str.lstrip('0')               # Limpa zeros à esquerda por segurança
+        )
+        
         # 2. Converte a coluna de fator para numérico
         df_conversao[COL_FATOR_FINAL] = pd.to_numeric(
             df_conversao[COL_FATOR_RAW], errors='coerce'
         )
         
-        # 3. Renomeia a coluna de unidade (ex: 'MIL')
-        df_conversao[COL_UNIDADE_DE_FINAL] = df_conversao[COL_UNIDADE_DE_RAW]
+        # 3. Pega a coluna de unidade (ex: 'RL', 'CX')
+        df_conversao[COL_UNIDADE_DE_FINAL] = (
+            df_conversao[COL_UNIDADE_DE_RAW]
+            .astype(str)
+            .str.strip()
+            .str.upper() # Normaliza para maiúscula
+        )
 
         # 4. Remove linhas onde a extração ou conversão falhou
         df_conversao.dropna(subset=[COL_MATERIAL_FINAL, COL_FATOR_FINAL, COL_UNIDADE_DE_FINAL], inplace=True)
 
-        # 5. Retorna APENAS as colunas renomeadas e limpas que o app espera
+        # 5. CRIA O DICIONÁRIO (A MUDANÇA PRINCIPAL)
+        # Cria um DataFrame limpo
         df_final = df_conversao[[COL_MATERIAL_FINAL, COL_UNIDADE_DE_FINAL, COL_FATOR_FINAL]].copy()
-        
-        return df_final
+
+        # Cria o mapa de (Material, Unidade) -> Fator
+        # Isso transforma o DataFrame em um dicionário Python limpo
+        mapa_dicionario = pd.Series(
+            df_final[COL_FATOR_FINAL].values,
+            index=pd.MultiIndex.from_frame(df_final[[COL_MATERIAL_FINAL, COL_UNIDADE_DE_FINAL]])
+        ).to_dict()
+            
+        print(f"[DEBUG] Mapa de conversão (dicionário) criado com {len(mapa_dicionario)} regras.")
+        return mapa_dicionario
         
     except Exception as e:
         raise IOError(f"Erro ao ler o arquivo de conversão: {e}")
-# --- FIM DA FUNÇÃO MODIFICADA ---
 
 
 # @st.cache_data
@@ -248,6 +266,8 @@ def salvar_relatorio_excel_completo(
         # A formatação visual será aplicada aqui, sem alterar os dados subjacentes novamente
         abas_a_formatar = list(dados_existentes.keys())
         _formatar_planilha_pos_salvamento(caminho_arquivo, abas_a_formatar)
+
+        return df_historico_final # Retorna os dados completos para o PDF
         
     except Exception as e:
         raise IOError(f"Erro ao salvar o relatório completo: {e}")

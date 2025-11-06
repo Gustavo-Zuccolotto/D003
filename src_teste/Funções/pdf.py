@@ -18,8 +18,8 @@ except:
     locale.setlocale(locale.LC_ALL, 'Portuguese_Brazil.1252')
 
 URLS = {
-    "LOGO_DOCOL": "https://i.postimg.cc/8kXpy7rM/logo-docol.png",
-    "LOGO_NEO": "https://i.postimg.cc/jjqqgPv6/logo-neo.png"
+    "LOGO_DOCOL": "logo-docol.png",
+    "LOGO_NEO": "logo-neo.png"
 }
 LAYOUT_CONFIG = {
     "Y_POS_KPI": 28,
@@ -307,4 +307,4 @@ def gerar_pdf_dashboard(
     desenhar_tabela(pdf, df_metricas_centro, f"Métricas por Centro ({report_date})", 10, LAYOUT_CONFIG["Y_POS_TABLE_BOTTOM"], LAYOUT_CONFIG["TABLE_FULL_WIDTH"])
 
     # Usamos o método de output do Código 1, que é o correto para bytes
-    return pdf.output(dest='S').encode('latin-1')
+    return pdf.output(dest='S').encode('latin-1')   
