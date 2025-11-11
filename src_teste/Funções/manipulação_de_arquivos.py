@@ -189,7 +189,6 @@ def carregar_dados_compras_ano_anterior(ano_anterior: int):
         raise IOError(f"Erro ao ler o arquivo de compras '{file_path.name}': {str(e)}")
     
 
-# @st.cache_data- Estava retornando uma linha de indicadores zerada, o que não é desejado.
 def carregar_historico_indicadores(caminho_arquivo: Path):
     if not caminho_arquivo.exists(): return pd.DataFrame()
     try:
@@ -271,3 +270,52 @@ def salvar_relatorio_excel_completo(
         
     except Exception as e:
         raise IOError(f"Erro ao salvar o relatório completo: {e}")
+    
+def atualizar_historico_global(df_novo_mes: pd.DataFrame, modo: str):
+    nome_arquivo = f"Hitórico_Global_{modo.replace("ç","c").capitalize()}.xlsx"
+    caminho_arquivo = Path(nome_arquivo)
+    df_historico_global = pd.DataFrame()
+
+    # 1. Tenta carregar o histórico existente
+    if caminho_arquivo.exists():
+        try:
+            df_historico_global = pd.read_excel(caminho_arquivo)
+            # Garante tipagem de data
+            if 'data' in df_historico_global.columns:
+                df_historico_global['data'] = pd.to_datetime(df_historico_global['data'], errors='coerce')
+        except Exception as e:
+            print(f"Erro ao ler histórico global existente: {e}")
+            df_historico_global = pd.DataFrame()
+
+    # 2. Prepara o novo dataframe (garante tipos numéricos)
+    df_novo_limpo = df_novo_mes.copy()
+    cols_numeric = ['valor_liquido_total', 'preco_sem_imposto', 'ref_merc', 'preco_anterior', 'saving', 'saving_perc']
+    for col in cols_numeric:
+        if col in df_novo_limpo.columns:
+            df_novo_limpo[col] = pd.to_numeric(df_novo_limpo[col], errors='coerce')
+    
+    if 'data' in df_novo_limpo.columns:
+        df_novo_limpo['data'] = pd.to_datetime(df_novo_limpo['data'], errors='coerce')
+
+    # 3. Remove duplicatas do período atual (se eu estou salvando setembro/2025, 
+    # apago o que já tinha de setembro/2025 no global para substituir pelo novo)
+    if not df_novo_limpo.empty and not df_historico_global.empty:
+        periodo_atual = df_novo_limpo['data'].iloc[0].to_period('M')
+        # Filtra mantendo apenas o que for DIFERENTE do mês atual
+        df_historico_global = df_historico_global[df_historico_global['data'].dt.to_period('M') != periodo_atual]
+
+    # 4. Concatena e Ordena
+    df_final = pd.concat([df_historico_global, df_novo_limpo], ignore_index=True)
+    
+    if not df_final.empty:
+        df_final = df_final.sort_values(by='data', ascending=True)
+
+    # 5. Salva o arquivo Global
+    try:
+        # Salva apenas os dados brutos, sem formatação visual complexa para ser rápido
+        df_final.to_excel(caminho_arquivo, index=False)
+        print(f"Histórico Global atualizado em: {caminho_arquivo}")
+    except Exception as e:
+        raise IOError(f"Erro ao salvar Histórico Global: {e}")
+
+    return df_final

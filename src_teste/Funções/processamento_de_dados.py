@@ -56,12 +56,6 @@ def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
     print("[DEBUG] Concluído: excluir_sucata_e_beneficiamento.")
     return df_final
 
-# Em: Funções/processamento_de_dados.py
-
-# Em: Funções/processamento_de_dados.py
-
-# Em: Funções/processamento_de_dados.py
-
 def normalizar_quantidades(df_filtrado: pd.DataFrame, mapa_conversao: dict) -> pd.DataFrame: # <-- Parâmetro agora é um dict
     """
     Converte a coluna 'Quantidade' para uma 'Quantidade_Convertida'
@@ -161,10 +155,35 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         print("[DEBUG] AVISO: Nenhum material válido após filtro em preparar_df_base.")
         return pd.DataFrame()
 
+    if 'CFOP' not in df.columns:
+        st.error("Erro fatal em preparar_df_base: Coluna 'CFOP' não encontrada.")
+        st.stop()
+    FRETE_CFOPS = {'1352AA', '2352AA'}
+    df['CFOP'] = df['CFOP'].astype(str).str.strip()
+
+    materiais_apenas_frete = pd.Index([]) 
+
+    print("[DEBUG] ...aplicando filtro de 'frete exclusivo'...")
+
+    if not materiais_apenas_frete.empty:
+        print(f"[DEBUG] ...removendo {len(materiais_apenas_frete)} materiais que são 'frete exclusivo'.")
+        df = df[~df['Material'].isin(materiais_apenas_frete)]
+    
+    if df.empty:
+        print("[DEBUG] AVISO: Nenhum material restou após o filtro de 'frete exclusivo'.")
+        return pd.DataFrame()
+
+    # 2. Zerar a quantidade de linhas de frete (para grupos mistos)
+    print("[DEBUG] ...zerando quantidade de linhas de frete (para grupos mistos)...")
+    mask_frete = df['CFOP'].isin(FRETE_CFOPS)
+    
     # Garante que as colunas sejam numéricas
     df['Valor líquido'] = pd.to_numeric(df['Valor líquido'], errors='coerce').fillna(0)
-
-    # --- INÍCIO DA CORREÇÃO DEFINITIVA ---
+    # Garante que as colunas sejam numéricas
+    df['Valor líquido'] = pd.to_numeric(df['Valor líquido'], errors='coerce').fillna(0)
+    cfops_material = df.groupby('Material')['CFOP'].apply(set)
+    materiais_apenas_frete = cfops_material[cfops_material.apply(lambda s: s.issubset(FRETE_CFOPS))].index
+    #-- INÍCIO DA CORREÇÃO DEFINITIVA (preservada) ---
     # "Achata" a coluna, pegando apenas os valores numéricos brutos.
     # Isso remove o "Name: Para: Qtd..." que quebra o pd.to_numeric
     df['Quantidade_Convertida'] = df['Quantidade_Convertida'].values
@@ -173,10 +192,19 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     # Esta linha agora vai funcionar corretamente
     df['Quantidade_Convertida'] = pd.to_numeric(df['Quantidade_Convertida'], errors='coerce').fillna(0)
 
-    # Agrupamento
+    # NOVA COLUNA PARA SOMA:
+    # Onde a máscara de frete for Verdadeira, usa 0.
+    # Onde for Falsa (não é frete), usa a Quantidade_Convertida.
+    df['Quantidade_Para_Soma'] = np.where(mask_frete, 0.0, df['Quantidade_Convertida'])
+    
+    print("[DEBUG] ...linhas de frete tratadas.")
+    # --- FIM DA LÓGICA DE FRETE ---
+
+
+    # Agrupamento (MODIFICADO)
     agrupado = df.groupby(['Material', 'Descrição do item', 'Centro'], as_index=False).agg(
-        valor_liquido=('Valor líquido', 'sum'),
-        quantidade=('Quantidade_Convertida', 'sum'), # Isto agora somará 3612
+        valor_liquido=('Valor líquido', 'sum'),      # Soma o valor de TUDO (material + frete)
+        quantidade=('Quantidade_Para_Soma', 'sum'), # Soma a quantidade (0 para frete, X para material)
     )
 
     # Preço sem imposto
@@ -400,6 +428,7 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
     # 3. Normalizar Quantidades (APENAS dos itens filtrados)
     print(f"[DEBUG-ITENS] Etapa 3: Normalizando quantidades de {len(df_itens_filtrados)} linhas...")
     df_normalizado = normalizar_quantidades(df_itens_filtrados, df_conversao)
+        
     # ...
     print(f"[DEBUG-ITENS] Etapa 3: Normalizando quantidades de {len(df_itens_filtrados)} linhas...")
     # --- INÍCIO DA CORREÇÃO ---
