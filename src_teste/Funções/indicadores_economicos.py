@@ -3,18 +3,9 @@ import requests
 from bs4 import BeautifulSoup
 from datetime import datetime, timedelta, timezone
 from calendar import monthrange
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-from webdriver_manager.chrome import ChromeDriverManager
 from concurrent.futures import ThreadPoolExecutor
 import re
-from dateutil.relativedelta import relativedelta
-import traceback 
-import time
+from statistics import mean
 
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
@@ -26,69 +17,89 @@ def obter_primeiro_ultimo_dia(mes: int, ano: int):
     ultimo_dia = (primeiro_dia.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     return primeiro_dia.strftime("%d/%m/%Y"), ultimo_dia.strftime("%d/%m/%Y")
 
-def buscar_cotacoes(mes: int, ano: int, moeda="61"):
-    data_inicio, data_fim = obter_primeiro_ultimo_dia(mes, ano)
-    url = "https://ptax.bcb.gov.br/ptax_internet/consultaBoletim.do?method=consultarBoletim"
-    headers = {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Referer": "https://ptax.bcb.gov.br/",
-        "User-Agent": "Mozilla/5.0"
-    }
-    data = {
-        "RadOpcao": "1",
-        "DATAINI": data_inicio,
-        "DATAFIM": data_fim,
-        "ChkMoeda": moeda
-    }
+# --- FUNÇÃO COM DEBUGS DETALHADOS E URL OFICIAL OLINDA ---
+def buscar_cotacao_media_api(mes: int, ano: int, moeda_simbolo: str) -> float | None:
+    """
+    Busca a cotação média de uma moeda para um mês/ano específico
+    usando a API OData oficial (Olinda) do Banco Central do Brasil.
+    """
+    # Pega as datas no formato DD/MM/YYYY
+    primeiro_dia_str, ultimo_dia_str = obter_primeiro_ultimo_dia(mes, ano)
+    
+    # Converte para o formato da API.
+    # IMPORTANTE: O padrão oficial do Olinda/BCB costuma ser 'MM-DD-YYYY' (com traços).
+    try:
+        data_inicio_api = datetime.strptime(primeiro_dia_str, "%d/%m/%Y").strftime("%m-%d-%Y")
+        data_fim_api = datetime.strptime(ultimo_dia_str, "%d/%m/%Y").strftime("%m-%d-%Y")
+    except Exception as e:
+        print(f"[ERRO] Falha ao formatar datas da API ({moeda_simbolo}): {e}")
+        return None
 
-    print(f"[INFO] Buscando cotações para moeda {moeda} entre {data_inicio} e {data_fim}...")
+    # --- MUDANÇA IMPORTANTE: URL BASE 'OLINDA' ---
+    # A URL 'dadosabertos.bcb...' muitas vezes é apenas um catálogo. O serviço roda em 'olinda.bcb...'
+    base_url = "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata"
+    
+    if moeda_simbolo == 'USD':
+        endpoint = "CotacaoDolarPeriodo(dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)"
+        params_url = f"@dataInicial='{data_inicio_api}'&@dataFinalCotacao='{data_fim_api}'&$format=json"
+    else:
+        endpoint = "CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)"
+        # Para Euro, o símbolo na API geralmente é 'EUR' mesmo.
+        params_url = f"@moeda='{moeda_simbolo}'&@dataInicial='{data_inicio_api}'&@dataFinalCotacao='{data_fim_api}'&$format=json"
+
+    url = f"{base_url}/{endpoint}?{params_url}"
+
+    # --- DEBUG DE OURO ---
+    print(f"\n[DEBUG] ---------------------------------------------------")
+    print(f"[DEBUG] Tentando buscar {moeda_simbolo}...")
+    print(f"[DEBUG] URL Gerada (Clique para testar): {url}")
+    print(f"[DEBUG] ---------------------------------------------------")
 
     try:
-        response = requests.post(url, headers=headers, data=data)
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept': 'application/json;odata.metadata=minimal'
+        }
+        response = requests.get(url, headers=headers, timeout=30)
+        
+        # --- DEBUG DA RESPOSTA ---
         if response.status_code != 200:
-            print(f"[ERRO] Falha na requisição PTAX - Status code: {response.status_code}")
-            return pd.DataFrame()
-
-        soup = BeautifulSoup(response.text, "html.parser")
-        table = soup.find("table")
-        if not table:
-            print("[ERRO] Tabela de cotações não encontrada na resposta HTML.")
-            return pd.DataFrame()
-
-        dados = []
-        for row in table.find_all("tr")[1:]:
-            cols = row.find_all("td")
-            if len(cols) > 3:
-                data = cols[0].text.strip()
-                venda = cols[3].text.strip().replace(",", ".")
-                if venda not in ["A", ""]:
-                    try:
-                        dados.append([data, float(venda)])
-                    except ValueError:
-                        continue
-
-        if not dados:
-            print("[ERRO] Nenhum dado válido encontrado na tabela PTAX.")
-            return pd.DataFrame()
-
-        nome = "Euro Venda" if moeda == "222" else "Dólar Venda"
-        df = pd.DataFrame(dados, columns=["Data", f"{nome}"])
-        df["Data"] = pd.to_datetime(df["Data"], format="%d/%m/%Y", errors="coerce")
-        print(f"[OK] Cotações de {nome} coletadas com sucesso.")
-        return df
-
+            print(f"[DEBUG] ERRO NO SERVIDOR: Status Code {response.status_code}")
+            print(f"[DEBUG] Conteúdo da Resposta: {response.text[:500]}") # Mostra os primeiros 500 caracteres do erro
+        
+        response.raise_for_status()
+        dados = response.json()
+        
+        cotacoes = [item['cotacaoVenda'] for item in dados.get('value', []) if 'cotacaoVenda' in item]
+        
+        if not cotacoes:
+            print(f"[AVISO] Nenhuma cotação ({moeda_simbolo}) encontrada no JSON retornado.")
+            return None
+        
+        media = round(mean(cotacoes), 4)
+        print(f"[OK] Média ({moeda_simbolo}) coletada via API: {media}")
+        return media
+        
     except Exception as e:
-        print(f"[ERRO] Exceção ao buscar cotações PTAX: {e}")
-        return pd.DataFrame()
+        print(f"[ERRO] Exceção ao buscar API ({moeda_simbolo}): {e}")
+        return None
+
 
 def get_all_prices(month: int, year: int):
     try:
         url = f'https://shockmetais.com.br/lme/{month}-{year}'
-        response = requests.get(url)
+        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'}
+        response = requests.get(url, headers=headers, timeout=30)
+        # Não vamos dar raise_for_status aqui para não parar o script se o site cair, apenas retorna vazio
+        if response.status_code != 200:
+            print(f"[AVISO] Shockmetais retornou status {response.status_code}")
+            return pd.DataFrame()
+
         soup = BeautifulSoup(response.content, "html.parser")
         table = soup.find('tbody')
         if not table:
             return pd.DataFrame()
+            
         rows = table.find_all('tr')
         data_list = []
         for row in rows:
@@ -98,7 +109,7 @@ def get_all_prices(month: int, year: int):
                 
                 def parse_val(col_soup):
                     text = col_soup.text.strip().replace(',', '')
-                    if text.replace('.', '').isdigit(): 
+                    if re.fullmatch(r'-?\d+(\.\d+)?', text):
                         return float(text)
                     return None
                 
@@ -117,14 +128,14 @@ def get_all_prices(month: int, year: int):
             df.drop(columns=["Ano", "Mês", "Dia"], inplace=True)
         return df
     except Exception as e:
-        print(f"Erro ao buscar preços de metais: {e}")
+        print(f"Erro ao buscar preços de metais (shockmetais): {e}")
         return pd.DataFrame()
 
 def buscar_igp_m(mes: int, ano: int):
     try:
         url = "https://www.dadosdemercado.com.br/indices/igp-m"
-        headers = {"User-Agent": "Mozilla/5.0"}
-        response = requests.get(url, headers=headers)
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+        response = requests.get(url, headers=headers, timeout=30)
         if response.status_code != 200:
             return None
         soup = BeautifulSoup(response.text, 'html.parser')
@@ -143,8 +154,11 @@ def buscar_igp_m(mes: int, ano: int):
         for celula in linha_ano.find_all('td')[1:13]:
             valor_texto = celula.text.strip()
             if valor_texto and valor_texto != '--':
-                valor = float(valor_texto.replace('%', '').replace(',', '.'))
-                valores.append(valor)
+                try:
+                    valor = float(valor_texto.replace('%', '').replace(',', '.'))
+                    valores.append(valor)
+                except:
+                    valores.append(None)
             else:
                 valores.append(None)
         if 1 <= mes <= 12 and len(valores) >= mes:
@@ -158,10 +172,9 @@ def buscar_ipc(mes: int, ano: int):
     try:
         url = "https://www.inflationtool.com/rates/china/historical"
         headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                          "(KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
         }
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=30)
         if response.status_code != 200:
             return None
 
@@ -177,14 +190,18 @@ def buscar_ipc(mes: int, ano: int):
             colunas = linha.find_all('td')
             if colunas and len(colunas) >= 13:
                 ano_linha = colunas[0].text.strip()
+                if not ano_linha.isdigit(): continue
                 valores = []
                 for celula in colunas[1:13]:
                     valor_texto = celula.text.strip()
                     if valor_texto and valor_texto != '--':
-                        valor = float(valor_texto.replace('%', '').replace(',', '.'))
+                        try:
+                            valor = float(valor_texto.replace('%', '').replace(',', '.'))
+                            valores.append(valor)
+                        except:
+                            valores.append(None)
                     else:
-                        valor = None
-                    valores.append(valor)
+                        valores.append(None)
                 dados_por_ano[ano_linha] = valores
 
         ano_str = str(ano)
@@ -202,19 +219,23 @@ def buscar_ipc(mes: int, ano: int):
 def buscar_selic(mes: int, ano: int): 
     try: 
         url = "https://www.bcb.gov.br/api/servico/sitebcb/historicotaxasjuros"
-        response = requests.get(url)
+        response = requests.get(url, timeout=30)
         if response.status_code != 200:
-            return None
+            return None, None
+        
         df = pd.DataFrame(response.json()['conteudo'])
-        df['DataInicioVigencia'] = pd.to_datetime(df['DataInicioVigencia'])
-        df['DataFimVigencia'] = pd.to_datetime(df['DataFimVigencia'])
+        df['DataInicioVigencia'] = pd.to_datetime(df['DataInicioVigencia']).dt.tz_convert(timezone.utc)
+        df['DataFimVigencia'] = pd.to_datetime(df['DataFimVigencia']).dt.tz_convert(timezone.utc)
+        
         ultimo_dia = monthrange(ano, mes)[1]
         data_fim_mes = datetime(ano, mes, ultimo_dia, tzinfo=timezone.utc)
+        
         filtro = ((df['DataInicioVigencia'] <= data_fim_mes) &
-        (df['DataFimVigencia'].isna() | (data_fim_mes < df['DataFimVigencia'])))
+        (df['DataFimVigencia'].isna() | (data_fim_mes <= df['DataFimVigencia'])))
+        
         resultado = df[filtro]
         if not resultado.empty:
-            meta_selic = resultado.iloc[0]['MetaSelic']
+            meta_selic = float(resultado.iloc[0]['MetaSelic'])
             tbf = (((1 + meta_selic/100) ** (1/12)) - 1) * 1.3 
             return round(meta_selic, 2), round(tbf * 100, 2) 
         return None, None
@@ -223,102 +244,38 @@ def buscar_selic(mes: int, ano: int):
         return None, None
 
 def buscar_paladio(mes: int, ano: int):
-    options = Options()
-    options.add_argument("--headless") # Mantenha comentado para testes visuais se necessário
-    options.add_argument("--disable-gpu")
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--log-level=3")
+    url = "https://prices.lbma.org.uk/json/palladium_am.json"
+    try:
+        print(f"\n[INFO] Coletando dados do paládio para {mes:02d}/{ano}...")
+        # Timeout aumentado para garantir
+        resposta = requests.get(url, timeout=45)
+        resposta.raise_for_status()
+        dados = resposta.json()
 
-    driver = None
+        valores = [
+            item["v"][0]
+            for item in dados
+            if isinstance(item.get("v"), list) and len(item["v"]) > 0
+            and isinstance(item["v"][0], (int, float))
+            and item.get("d")
+            and datetime.strptime(item["d"], "%Y-%m-%d").month == mes
+            and datetime.strptime(item["d"], "%Y-%m-%d").year == ano
+        ]
 
-    # --- INÍCIO DA ALTERAÇÃO: Loop de tentativas ---
-    for attempt in range(3): # Tenta executar o código até 3 vezes
-        try:
-            print(f"[INFO] Iniciando coleta de Paládio (Tentativa {attempt + 1}/3)...")
-            servico = Service()
-            driver = webdriver.Chrome(service=servico, options=options)
-            driver.set_page_load_timeout(40)
-            wait = WebDriverWait(driver, 20)
-
-            def encontrar_tabela_paladio(tabelas):
-                texto_chave = "Palladium Prices"
-                for tabela in tabelas:
-                    linhas = tabela.find_elements(By.TAG_NAME, "tr")
-                    for linha in linhas:
-                        if any(texto_chave in td.text for td in linha.find_elements(By.TAG_NAME, "td")):
-                            return tabela
-                return None
-
-            driver.get("https://www.mastermeltgroup.com/fix-prices/")
-
-            historical_button = wait.until(EC.element_to_be_clickable((By.ID, "historical-prices")))
-            driver.execute_script("arguments[0].click();", historical_button)
-            time.sleep(1) # Pausa estratégica para a interface reagir
-
-            input_data = wait.until(EC.presence_of_element_located((By.ID, "dateselect")))
-            ultimo_dia = monthrange(ano, mes)[1]
-            data_formatada = f"{ultimo_dia:02d}/{mes:02d}/{ano}"
-            input_data.clear()
-            input_data.send_keys(data_formatada)
-
-            tabela_antiga = driver.find_elements(By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")
-
-            select_button = wait.until(EC.element_to_be_clickable((By.XPATH, '//input[@value="SELECT"]')))
-            driver.execute_script("arguments[0].click();", select_button)
-            time.sleep(2) # Pausa estratégica para a busca de dados começar
-
-            if tabela_antiga:
-                wait.until(EC.staleness_of(tabela_antiga[0]))
-
-            tabelas = wait.until(EC.presence_of_all_elements_located(
-                (By.CSS_SELECTOR, ".table.table-striped.table-hover.table-condensed.left-all")))
-
-            tabela_correta = encontrar_tabela_paladio(tabelas)
-
-            valores = []
-            if tabela_correta:
-                linhas = tabela_correta.find_elements(By.TAG_NAME, "tr")[1:]
-                for linha in linhas:
-                    colunas = linha.find_elements(By.TAG_NAME, "td")
-                    if len(colunas) >= 2:
-                        texto = colunas[1].text.strip()
-                        texto_limpo = re.sub(r'[^\d.]', '', texto)
-                        try:
-                            valor = float(texto_limpo)
-                            valores.append(valor)
-                        except ValueError:
-                            continue
-
-            if driver:
-                driver.quit() # Fecha o navegador ao final de uma tentativa bem-sucedida
-
-            if valores:
-                print(f"[OK] Paládio: Coleta bem-sucedida na tentativa {attempt + 1}.")
-                return round(sum(valores) / len(valores), 2)
-
-            print(f"[AVISO] Paládio: Processo concluído na tentativa {attempt + 1}, mas nenhum valor foi extraído.")
+        if valores:
+            media = round(mean(valores), 2)
+            print(f"[OK] Média do paládio ({mes:02d}/{ano}): {media} USD/oz")
+            return media
+        else:
+            print(f"[AVISO] Nenhum valor encontrado para {mes:02d}/{ano}")
             return None
 
-        except Exception as e:
-            print(f"[AVISO] Tentativa {attempt + 1} de coletar Paládio falhou.")
-            if driver:
-                driver.quit() # Garante que o navegador seja fechado em caso de erro
+    except Exception as e:
+        print(f"[ERRO] Falha ao buscar dados do paládio: {e}")
+        return None
 
-            if attempt < 2:  # Se não for a última tentativa
-                print("Aguardando 5 segundos antes de tentar novamente...")
-                time.sleep(5)
-            else: # Se for a última tentativa
-                print("\n--- ERRO DEFINITIVO NA FUNÇÃO buscar_paladio APÓS 3 TENTATIVAS ---")
-                traceback.print_exc()
-                print("------------------------------------------------------------------\n")
-                return None
-    # --- FIM DA ALTERAÇÃO ---
     
 def coletar_indicadores(mes_nome_completo: str, ano_input: int):
-    """
-    Coleta indicadores econômicos para um dado mês e ano com timeout.
-    """
     meses_map_numerico = {
         "Janeiro": 1, "Fevereiro": 2, "Março": 3, "Abril": 4, "Maio": 5, "Junho": 6,
         "Julho": 7, "Agosto": 8, "Setembro": 9, "Outubro": 10, "Novembro": 11, "Dezembro": 12
@@ -331,8 +288,8 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
 
     with ThreadPoolExecutor(max_workers=7) as executor:
         futuros = {
-            "dolar": executor.submit(buscar_cotacoes, mes_num, ano_input, "61"),
-            "euro": executor.submit(buscar_cotacoes, mes_num, ano_input, "222"),
+            "dolar": executor.submit(buscar_cotacao_media_api, mes_num, ano_input, "USD"),
+            "euro": executor.submit(buscar_cotacao_media_api, mes_num, ano_input, "EUR"),
             "metais": executor.submit(get_all_prices, mes_num, ano_input),
             "igpm": executor.submit(buscar_igp_m, mes_num, ano_input),
             "ipc": executor.submit(buscar_ipc, mes_num, ano_input),
@@ -340,35 +297,26 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
             "paladio": executor.submit(buscar_paladio, mes_num, ano_input)
         }
 
-        # --- INÍCIO DA CORREÇÃO ---
-        # Substituímos a coleta de resultados por um loop com timeout.
         resultados = {}
-        TIMEOUT_SECONDS = 90  # Tempo máximo de espera para cada tarefa em segundos
+        TIMEOUT_SECONDS = 90
 
         for nome, f in futuros.items():
             try:
-                # Tenta obter o resultado da tarefa com um tempo limite
                 resultados[nome] = f.result(timeout=TIMEOUT_SECONDS)
                 print(f"[OK] Coleta de '{nome}' concluída.")
             except Exception as e:
-                # Se estourar o tempo ou der outro erro, registra e continua
                 print(f"[ERRO] Falha ao coletar '{nome}': {e}")
-                # Garante que a chave exista no dicionário para evitar erros futuros
                 resultados[nome] = None
-        # --- FIM DA CORREÇÃO ---
 
-    df_dolar = resultados.get("dolar", pd.DataFrame())
-    df_euro = resultados.get("euro", pd.DataFrame())
     metais = resultados.get("metais", pd.DataFrame())
     igpm = resultados.get("igpm")
     ipc = resultados.get("ipc")
-    # Lida com o caso de a tupla ser None
     selic_result = resultados.get("selic")
     selic, tbf_calc = selic_result if selic_result else (None, None)
     paladio = resultados.get("paladio")
 
-    dolar_medio = df_dolar.iloc[:, 1].mean() if not df_dolar.empty else None
-    euro_medio = df_euro.iloc[:, 1].mean() if not df_euro.empty else None
+    dolar_medio = resultados.get("dolar")
+    euro_medio = resultados.get("euro")
     
     media_metal = {}
     if metais is not None and not metais.empty:
@@ -398,36 +346,36 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
 
 def calcular_variacao_percentual(valor_atual, valor_anterior):
     """
-    Calcula a variação percentual entre dois valores.
-    Retorna None se o valor anterior for zero ou inválido.
+    Calcula a variação percentual de forma segura.
     """
     if valor_anterior is None or pd.isna(valor_anterior) or valor_anterior == 0:
         return None
     if valor_atual is None or pd.isna(valor_atual):
         return None
     try:
-        return (valor_atual-valor_anterior)/valor_anterior # Salva em decimal
-    except (TypeError, ZeroDivisionError):
+        val_atual_float = float(valor_atual)
+        val_ant_float = float(valor_anterior)
+        
+        if val_ant_float == 0:
+             return None
+             
+        return (val_atual_float - val_ant_float) / val_ant_float
+    except (TypeError, ZeroDivisionError, ValueError):
         return None 
     except Exception as e:
         print(f"Erro ao calcular variação: {e}")
         return None
 
 def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int):
-    """
-    Coleta os indicadores para o mês atual e o mês anterior,
-    e calcula a variação percentual para cada indicador.
-    Retorna um DataFrame contendo os dados do mês atual e as variações em relação ao mês anterior.
-    """
     print(f"[INFO] Coletando dados para {mes_input_nome}/{ano_input}...")
 
     meses_ordem = list(MESES_MAP.keys())
 
     df_atual = coletar_indicadores(mes_input_nome, ano_input)
-    if df_atual.empty:
-        print("❌ Não foi possível coletar dados para o mês atual. Variações não calculadas.")
+    if df_atual.empty or df_atual.iloc[0].isnull().all():
+        print("❌ Não foi possível coletar dados para o mês atual.")
         return pd.DataFrame()
-    print("[OK] Dados do mês atual coletados com sucesso.")
+    print("[OK] Dados do mês atual coletados.")
 
     mes_num_atual_idx = meses_ordem.index(mes_input_nome)
     if mes_num_atual_idx > 0:
@@ -436,13 +384,15 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     else:
         mes_anterior_nome = "Dezembro"
         ano_anterior = ano_input - 1
-    print(f"[INFO] Mês anterior identificado: {mes_anterior_nome}/{ano_anterior}")
+    
+    print(f"[INFO] Buscando mês anterior: {mes_anterior_nome}/{ano_anterior}")
 
     df_anterior = coletar_indicadores(mes_anterior_nome, ano_anterior)
-    if df_anterior.empty:
-        print(f"⚠️ Não foi possível coletar dados para o mês anterior ({mes_anterior_nome}/{ano_anterior}). Variações não calculadas.")
+    if df_anterior.empty or df_anterior.iloc[0].isnull().all():
+        print(f"⚠️ Dados anteriores não encontrados ({mes_anterior_nome}). Variações serão nulas.")
         df_anterior = pd.DataFrame(columns=df_atual.columns)
-    
+        df_anterior.loc[0] = [None] * len(df_atual.columns)
+
     df_resultado = df_atual.copy()
     df_resultado['Mês Ref. Anterior'] = MESES_MAP[mes_anterior_nome]
     df_resultado['Ano Ref. Anterior'] = ano_anterior
@@ -450,76 +400,85 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     valor_dolar_atual = df_atual.iloc[0].get("Dólar")
     valor_dolar_anterior = df_anterior.iloc[0].get("Dólar")
 
-    colunas_desejadas = ["Cobre", "Zinco", "Níquel", "Chumbo"]
-    for col in colunas_desejadas:
+    colunas_metais = ["Cobre", "Zinco", "Níquel", "Chumbo"]
+    for col in colunas_metais:
         nova_col = f"Variação LME - {col}"
         valor_atual = df_atual.iloc[0].get(col)
         valor_anterior = df_anterior.iloc[0].get(col)
-        if pd.notna(valor_atual) and pd.notna(valor_anterior) and pd.notna(valor_dolar_atual) and pd.notna(valor_dolar_anterior) and valor_anterior != 0 and valor_dolar_anterior != 0:
-            df_resultado[nova_col] = ((valor_atual * valor_dolar_atual) / (valor_anterior * valor_dolar_anterior)) - 1
+        
+        # Aqui está o Efeito Cascata:
+        # Se valor_dolar_atual for None, toda a conta vira None.
+        if pd.notna(valor_atual) and pd.notna(valor_dolar_atual) and pd.notna(valor_anterior) and pd.notna(valor_dolar_anterior):
+             var_lme = calcular_variacao_percentual(
+                (valor_atual * valor_dolar_atual),
+                (valor_anterior * valor_dolar_anterior)
+            )
+             df_resultado[nova_col] = var_lme
         else:
-            df_resultado[nova_col] = None
-    colunas_variacao = ["Dólar", "Euro", "Paládio"]
-    for col in colunas_variacao:
+             df_resultado[nova_col] = None
+
+    colunas_simples = ["Dólar", "Euro", "Paládio"]
+    for col in colunas_simples:
         valor_atual = df_atual.iloc[0].get(col)
         valor_anterior = df_anterior.iloc[0].get(col)
-        df_resultado[f"Variação {col}"] = (valor_atual-valor_anterior)/valor_anterior
-    latão_atual = (0.6 * df_atual["Cobre"] + 0.4 * df_atual["Zinco"]) * df_atual["Dólar"]
-    latão_anterior = (0.6 * df_anterior["Cobre"] + 0.4 * df_anterior["Zinco"]) * df_anterior["Dólar"]
-    df_resultado["Variação LME - Latão"] = ((latão_atual / latão_anterior) - 1)
-    df_resultado["SMM Zinco"] = df_resultado["Variação LME - Zinco"] * 1.012
-    df_resultado["SMM Latão"] = df_resultado["Variação LME - Latão"] * 1.012
-    df_resultado["CBOT - Prata"] = df_resultado["Variação Dólar"]
-    df_resultado["Variação LME - Cobre Prata"] = df_resultado["Variação LME - Cobre"]
-    df_final_com_historico = pd.concat([df_resultado, df_anterior], ignore_index=True)
+        df_resultado[f"Variação {col}"] = calcular_variacao_percentual(valor_atual, valor_anterior)
+
+    # Cálculo do Latão
+    cobre_atual = df_atual.iloc[0].get("Cobre")
+    zinco_atual = df_atual.iloc[0].get("Zinco")
+    cobre_ant = df_anterior.iloc[0].get("Cobre")
+    zinco_ant = df_anterior.iloc[0].get("Zinco")
+
+    latão_atual_val = (0.6 * cobre_atual + 0.4 * zinco_atual) * valor_dolar_atual if pd.notna(cobre_atual) and pd.notna(zinco_atual) and pd.notna(valor_dolar_atual) else None
+    latão_anterior_val = (0.6 * cobre_ant + 0.4 * zinco_ant) * valor_dolar_anterior if pd.notna(cobre_ant) and pd.notna(zinco_ant) and pd.notna(valor_dolar_anterior) else None
+
+    df_resultado["Variação LME - Latão"] = calcular_variacao_percentual(latão_atual_val, latão_anterior_val)
     
-
-
-    print("[OK] Cálculo de variações concluído.")
+    # SMM e CBOT
+    var_zinco = df_resultado.get("Variação LME - Zinco", pd.Series([None])).iloc[0]
+    var_latao = df_resultado.get("Variação LME - Latão", pd.Series([None])).iloc[0]
+    var_dolar = df_resultado.get("Variação Dólar", pd.Series([None])).iloc[0]
+    var_cobre = df_resultado.get("Variação LME - Cobre", pd.Series([None])).iloc[0]
+    
+    df_resultado["SMM Zinco"] = (var_zinco * 1.012) if pd.notna(var_zinco) else None
+    df_resultado["SMM Latão"] = (var_latao * 1.012) if pd.notna(var_latao) else None
+    df_resultado["CBOT - Prata"] = var_dolar
+    df_resultado["Variação LME - Cobre Prata"] = var_cobre
+    
+    df_final_com_historico = pd.concat([df_resultado, df_anterior], ignore_index=True)
     return df_final_com_historico
 
-# Em Funções/indicadores_economicos.py
 
 def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicadores: pd.DataFrame) -> pd.DataFrame:
-    """
-    Combina o histórico de indicadores com os novos dados de forma inteligente.
-    Adiciona apenas a linha do mês atual (com as variações) ao histórico,
-    sobrescrevendo-a se já existir, e preservando os dados antigos.
-    """
     print(f"=== ATUALIZANDO HISTÓRICO (LÓGICA CORRIGIDA) ===")
     
-    # --- INÍCIO DA CORREÇÃO ---
-    # A chave da correção é pegar APENAS a primeira linha dos novos indicadores.
-    # Esta é a linha do mês atual, que contém os dados completos e as variações calculadas.
-    # A segunda linha (auxiliar do mês anterior) é descartada aqui.
     if df_novos_indicadores.empty:
-        return df_historico.copy() # Se não houver novos dados, não faz nada
+        return df_historico.copy()
         
     df_mes_atual = df_novos_indicadores.iloc[[0]].copy()
+    
+    if df_mes_atual.empty or pd.isna(df_mes_atual['Mês'].iloc[0]):
+         return df_historico.copy()
+         
     print(f"Adicionando/Atualizando dados para: {df_mes_atual['Mês'].iloc[0]}/{df_mes_atual['Ano'].iloc[0]}")
 
-    # Se o histórico antigo estiver vazio, retorna apenas o dado do mês atual.
     if df_historico.empty:
-        print("Histórico vazio, retornando apenas os dados do mês atual.")
         return df_mes_atual
 
-    # Concatena o histórico antigo com o DADO NOVO E COMPLETO do mês atual
     df_completo = pd.concat([df_historico, df_mes_atual], ignore_index=True)
-
-    # Remove duplicatas de Mês/Ano, mantendo SEMPRE a ÚLTIMA entrada.
-    # Isso garante que, se estivermos reprocessando um mês, os dados sejam atualizados.
     df_completo = df_completo.drop_duplicates(subset=["Ano", "Mês"], keep='last')
     
-    # --- FIM DA CORREÇÃO ---
-
-    # Ordena o DataFrame final por data para garantir a ordem cronológica no arquivo Excel.
     meses_ordem = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
-                   "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
-    # Garante que a coluna 'Mês' não tenha espaços em branco
+    "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+    
     df_completo['Mês'] = df_completo['Mês'].str.strip()
     df_completo['mes_num'] = df_completo['Mês'].map(meses_ordem)
+    df_completo['Ano'] = pd.to_numeric(df_completo['Ano'], errors='coerce')
+    df_completo['mes_num'] = pd.to_numeric(df_completo['mes_num'], errors='coerce')
+    
+    df_completo = df_completo.dropna(subset=['Ano', 'mes_num'])
     df_completo = df_completo.sort_values(by=["Ano", "mes_num"])
     df_completo = df_completo.drop('mes_num', axis=1)
     
-    print(f"✅ Histórico atualizado e corrigido. Total de registros: {len(df_completo)}")
+    print(f"✅ Histórico atualizado. Total: {len(df_completo)}")
     return df_completo
