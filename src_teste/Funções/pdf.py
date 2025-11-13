@@ -200,11 +200,14 @@ def desenhar_kpis(pdf: FPDF, x: float, y: float, label: str, value: str, variaca
     if variacao is not None:
         try:
             variacao_float = float(variacao)
-            if variacao_float >= 0:
+            if variacao_float > 0:
                 pdf.set_text_color(0, 100, 0) # Verde escuro
                 texto_variacao = f"(+{variacao_float:.2f}%)"
+            elif variacao_float<0:
+                pdf.set_text_color(220, 20, 60)
+                texto_variacao = f"({variacao_float:.2f}%)"  
             else:
-                pdf.set_text_color(220, 20, 60) # Vermelho carmesim
+                pdf.set_text_color(105, 105, 105)  # Cinza neutro
                 texto_variacao = f"({variacao_float:.2f}%)"
             
             valor_width = pdf.get_string_width(value)

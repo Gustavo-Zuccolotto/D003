@@ -1,4 +1,5 @@
 import pandas as pd
+import numpy as np
 
 def serie_saving_mensal(df: pd.DataFrame) -> pd.Series:
     if df.empty:
@@ -86,9 +87,25 @@ def kpis_consolidados(df_hist: pd.DataFrame, periodo_max: pd.Timestamp) -> dict:
     """
     kpis_finais = {}
 
+    # Conversões e limpezas
     df_hist['saving'] = pd.to_numeric(df_hist['saving'], errors='coerce').fillna(0)
-    df_hist['data'] = pd.to_datetime(df_hist['data'])
-    
+    df_hist['data'] = pd.to_datetime(df_hist['data'], errors='coerce')
+
+    # === Função auxiliar para variação ===
+    def calcular_variacao(saving_atual, saving_anterior):
+        """
+        Calcula a variação percentual entre atual e anterior.
+        Considera sinais negativos e evita divisões por zero.
+        """
+        if saving_anterior == 0:
+            if saving_atual == 0:
+                return 0.0
+            return np.sign(saving_atual) * 100.0
+        else:
+            variacao = ((saving_atual - saving_anterior) / abs(saving_anterior)) * 100
+            return round(variacao, 2)
+
+    # === Períodos de referência ===
     inicio_ano_atual = periodo_max.replace(month=1, day=1)
     df_ano_atual_ytd = df_hist[(df_hist['data'] >= inicio_ano_atual) & (df_hist['data'] <= periodo_max)]
     kpis_finais['saving_ytd_atual'] = df_ano_atual_ytd['saving'].sum()
@@ -98,25 +115,23 @@ def kpis_consolidados(df_hist: pd.DataFrame, periodo_max: pd.Timestamp) -> dict:
     df_ano_anterior_ytd = df_hist[(df_hist['data'] >= inicio_ano_anterior) & (df_hist['data'] <= fim_periodo_anterior)]
     kpis_finais['saving_ytd_anterior'] = df_ano_anterior_ytd['saving'].sum()
 
+    # === Cálculo de variação com a função nova ===
     saving_atual = kpis_finais['saving_ytd_atual']
     saving_anterior = kpis_finais['saving_ytd_anterior']
+    kpis_finais['variacao_saving_ytd'] = calcular_variacao(saving_atual, saving_anterior)
 
-    if saving_anterior != 0:
-        variacao = ((saving_atual - saving_anterior) / saving_anterior) * 100
-    elif saving_atual > 0: variacao = 100.0
-    else: variacao = 0.0
-    kpis_finais['variacao_saving_ytd'] = variacao
-    
+    # === KPIs mensais ===
     df_mes_inteiro = df_hist[df_hist['data'].dt.to_period('M') == periodo_max.to_period('M')].copy()
-    
     kpis_mensais = calcular_kpis_do_mes(df_mes_inteiro)
     kpis_finais.update(kpis_mensais)
 
+    # === Logs para debug ===
     print("Período atual:", inicio_ano_atual, "→", periodo_max)
     print("Período anterior:", inicio_ano_anterior, "→", fim_periodo_anterior)
-    print("Saving atual:", kpis_finais['saving_ytd_atual'])
-    print("Saving anterior:", kpis_finais['saving_ytd_anterior'])
-    
+    print("Saving atual:", saving_atual)
+    print("Saving anterior:", saving_anterior)
+    print("Variação (%):", kpis_finais['variacao_saving_ytd'])
+
     return kpis_finais
 
 def calcular_kpis_do_mes(df_mes: pd.DataFrame) -> dict:
