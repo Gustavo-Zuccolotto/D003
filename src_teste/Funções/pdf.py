@@ -129,7 +129,6 @@ def desenhar_tabela(pdf: FPDF, df: pd.DataFrame, title: str, x_start: float, y_s
     pdf.set_font('Arial', 'B', 7)
     pdf.set_fill_color(220, 220, 220)
     
-    # --- CORREÇÃO DE LÓGICA DAS COLUNAS (do Código 1) ---
     # O Código 2 estava dividindo o espaço igualmente, o que fica feio.
     # Vamos usar a lógica de divisão de colunas do Código 1, que é melhor.
     col_widths = []
@@ -141,7 +140,6 @@ def desenhar_tabela(pdf: FPDF, df: pd.DataFrame, title: str, x_start: float, y_s
         col_widths = [width * 0.15, width * 0.20, width * 0.25, width * 0.25, width * 0.15]
     else: # Fallback
         col_widths = [width / len(df.columns)] * len(df.columns)
-    # --- FIM DA CORREÇÃO ---
 
     pdf.set_x(x_start)
     for i, col in enumerate(df.columns):
@@ -202,11 +200,14 @@ def desenhar_kpis(pdf: FPDF, x: float, y: float, label: str, value: str, variaca
     if variacao is not None:
         try:
             variacao_float = float(variacao)
-            if variacao_float >= 0:
+            if variacao_float > 0:
                 pdf.set_text_color(0, 100, 0) # Verde escuro
                 texto_variacao = f"(+{variacao_float:.2f}%)"
+            elif variacao_float<0:
+                pdf.set_text_color(220, 20, 60)
+                texto_variacao = f"({variacao_float:.2f}%)"  
             else:
-                pdf.set_text_color(220, 20, 60) # Vermelho carmesim
+                pdf.set_text_color(105, 105, 105)  # Cinza neutro
                 texto_variacao = f"({variacao_float:.2f}%)"
             
             valor_width = pdf.get_string_width(value)
