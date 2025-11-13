@@ -13,9 +13,7 @@ def carregar_historico_saving(caminho_arquivo: Path) -> pd.DataFrame:
 
     try:
         with pd.ExcelFile(caminho_arquivo) as xls:
-            if 'historico' not in xls.sheet_names:
-                return pd.DataFrame()
-            df = pd.read_excel(xls, sheet_name='historico')
+            df = pd.read_excel(xls)
     except Exception:
         return pd.DataFrame()
 
@@ -42,4 +40,11 @@ def carregar_historico_saving(caminho_arquivo: Path) -> pd.DataFrame:
 def ultimo_periodo(df: pd.DataFrame) -> pd.Timestamp | None:
     if df.empty or 'data' not in df.columns:
         return None
-    return pd.to_datetime(df['data']).dropna().max()
+    datas = pd.to_datetime(df['data'], errors='coerce').dropna()
+
+    if datas.empty:
+        return None
+
+    ultima_data = datas.max()
+    ultimo_dia_mes = ultima_data + pd.offsets.MonthEnd(0)  # "trunca" para o fim do mês
+    return ultimo_dia_mes

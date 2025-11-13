@@ -272,7 +272,7 @@ def salvar_relatorio_excel_completo(
         raise IOError(f"Erro ao salvar o relatório completo: {e}")
     
 def atualizar_historico_global(df_novo_mes: pd.DataFrame, modo: str):
-    nome_arquivo = f"Hitórico_Global_{modo.replace("ç","c").capitalize()}.xlsx"
+    nome_arquivo = f"Historico_Global_{modo.replace('ç', 'c').capitalize()}.xlsx"
     caminho_arquivo = Path(nome_arquivo)
     df_historico_global = pd.DataFrame()
 
@@ -297,8 +297,6 @@ def atualizar_historico_global(df_novo_mes: pd.DataFrame, modo: str):
     if 'data' in df_novo_limpo.columns:
         df_novo_limpo['data'] = pd.to_datetime(df_novo_limpo['data'], errors='coerce')
 
-    # 3. Remove duplicatas do período atual (se eu estou salvando setembro/2025, 
-    # apago o que já tinha de setembro/2025 no global para substituir pelo novo)
     if not df_novo_limpo.empty and not df_historico_global.empty:
         periodo_atual = df_novo_limpo['data'].iloc[0].to_period('M')
         # Filtra mantendo apenas o que for DIFERENTE do mês atual

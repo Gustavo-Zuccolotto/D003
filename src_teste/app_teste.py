@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 import gspread
 from openpyxl import load_workbook
+import locale
 
 # --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
 print("--- DEBUG: Script app_teste.py iniciado ---")
@@ -236,8 +237,6 @@ if not st.session_state.resultado.empty:
 
     st.write("### Resultados Consolidados")
 
-    # --- INÍCIO DA ALTERAÇÃO DE FORMATAÇÃO ---
-
     # 1. Define a configuração das colunas para formatação na tela
     column_config = {
         "valor_liquido_total": st.column_config.NumberColumn("Valor Líquido Total", format="R$ %.2f"),
@@ -259,8 +258,6 @@ if not st.session_state.resultado.empty:
     # 3. Exibe o DataFrame com a formatação aplicada
     st.dataframe(resultado_para_exibir, use_container_width=True, hide_index=True, column_config=column_config)
 
-    # --- FIM DA ALTERAÇÃO DE FORMATAÇÃO ---
-
     st.write("---")
 
     if st.button("🔍 Testar Indicadores", help="Testa se os indicadores estão sendo coletados corretamente"):
@@ -275,11 +272,11 @@ if not st.session_state.resultado.empty:
         except Exception as e:
             st.error(f"❌ Erro ao testar indicadores: {e}")
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2,col3 = st.columns(3)
 
     placeholder_mensagens = st.empty()
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2,col3 = st.columns(3)
 
     placeholder_mensagens = st.empty()
 
@@ -304,7 +301,6 @@ if not st.session_state.resultado.empty:
                         df_historico_indicadores=historico_atualizado
                     )
                     
-                    # --- NOVA LÓGICA: SALVA NO HISTÓRICO GLOBAL ---
                     df_historico_global = atualizar_historico_global(st.session_state.resultado, modo)
                     
                     # Define o caminho global para o Dashboard ler depois
@@ -360,7 +356,6 @@ if not st.session_state.resultado.empty:
                             f.write(pdf_bytes)
                         
                         st.toast(f"Relatório PDF gerado com base no histórico global.", icon="📁")
-
             except Exception as e:
                 placeholder_mensagens.error(f"Erro ao salvar: {e}")
                 st.exception(e)
@@ -381,105 +376,102 @@ if not st.session_state.resultado.empty:
             except Exception as e:
                 st.error(f"Erro ao salvar no Google Sheets: {e}")
 
-# --- SEÇÃO: Dashboard Histórico (Independente) ---
 nome_arquivo_global_padrao = f"Historico_Global_{modo.replace('ç', 'c').capitalize()}.xlsx"
 
-# Se não tiver nada na sessão, mas o arquivo global existir, usa ele
-if 'arquivo_salvo' not in st.session_state or not st.session_state.arquivo_salvo:
-    if Path(nome_arquivo_global_padrao).exists():
-        st.session_state.arquivo_salvo = Path(nome_arquivo_global_padrao)
+if criar_botao_padrao("Gerar Dashboard", "📄", "dashboard_button"):
+# # Se não tiver nada na sessão, mas o arquivo global existir, usa ele
+    if 'arquivo_salvo' not in st.session_state or not st.session_state.arquivo_salvo:
+        if Path(nome_arquivo_global_padrao).exists():
+            st.session_state.arquivo_salvo = Path(nome_arquivo_global_padrao)
 
-if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo:
-    st.write("---")
+    if hasattr(st.session_state, 'arquivo_salvo') and st.session_state.arquivo_salvo:
+        st.write("---")
     
-    st.write("### Dashboard Histórico")
-
-        
-    #BOTÃO DE PDF REMOVIDO
+        st.write("### Dashboard Histórico")
             
-    # O restante do código que exibe o dashboard na tela continua o mesmo
-    df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
-    if df_hist.empty:
-        st.info("Nenhum histórico encontrado ainda.")
-    else:
-        periodo_max = ultimo_periodo(df_hist)
+        # O restante do código que exibe o dashboard na tela continua o mesmo
+        df_hist = carregar_historico_saving(st.session_state.arquivo_salvo)
+        if df_hist.empty:
+            st.info("Nenhum histórico encontrado ainda.")
+        else:
+            periodo_max = ultimo_periodo(df_hist)
 
         # TOP ROW: 5 colunas - Gráfico (1-2) + KPIs (3-4) + vazio (5)
-        col1, col2, col3, col4, col5 = st.columns(5)
+            col1, col2, col3, col4, col5 = st.columns(5)
 
-        with col1:
-            st.write("**Evolução do Saving Mensal**")
-            serie = serie_saving_mensal(df_hist)
-            serie_ano_anterior = serie_saving_mensal_ano_anterior(df_hist, periodo_max)
-            if not serie.empty:
-                st.line_chart(serie)
-            else:
-                st.info("Sem dados para o gráfico.")
+            with col1:
+                st.write("**Evolução do Saving Mensal**")
+                serie = serie_saving_mensal(df_hist)
+                serie_ano_anterior = serie_saving_mensal_ano_anterior(df_hist, periodo_max)
+                if not serie.empty:
+                    st.line_chart(serie)
+                else:
+                    st.info("Sem dados para o gráfico.")
 
-        with col2:
+            with col2:
             # Continuação do gráfico (vazio para manter proporção)
-            st.write("")
+                st.write("")
 
-        with col3:
-            kpis = kpis_consolidados(df_hist, periodo_max)
+            with col3:
+                kpis = kpis_consolidados(df_hist, periodo_max)
 
             # Formatação dos valores
-            import locale
-            try:
-                locale.setlocale(locale.LC_ALL, 'pt_BR.UTF-8')
-            except:
-                locale.setlocale(locale.LC_ALL, 'Portuguese_Brazil.1252')
+                import locale
+                try:
+                    locale.setlocale(locale.LC_ALL, 'pt_BR.UTF-8')
+                except:
+                    locale.setlocale(locale.LC_ALL, 'Portuguese_Brazil.1252')
 
-            valor_f = locale.format_string('%.2f', kpis['valor_total_consolidado'], grouping=True)
-            qtd_f = locale.format_string('%d', kpis['quantidade_total'], grouping=True)
+                valor_f = locale.format_string('%.2f', kpis['valor_total_consolidado'], grouping=True)
+                qtd_f = locale.format_string('%d', kpis['quantidade_total'], grouping=True)
 
-            st.metric("Valor Total Consolidado", f"R$ {valor_f}")
-            st.metric("Quantidade Total", qtd_f)
+                st.metric("Valor Total Consolidado", f"R$ {valor_f}")
+                st.metric("Quantidade Total", qtd_f)
 
-        with col4:
-            saving_f = locale.format_string('%.2f', kpis['valor_total_saving'], grouping=True)
-            preco_f = locale.format_string('%.2f', kpis['preco_medio_global'], grouping=True)
-
-
-            st.metric("Valor Total Saving", f"R$ {saving_f}")
-            st.metric("Preço Médio Global", f"R$ {preco_f}")
+            with col4:
+                saving_f = locale.format_string('%.2f', kpis['valor_total_saving'], grouping=True)
+                preco_f = locale.format_string('%.2f', kpis['preco_medio_global'], grouping=True)
 
 
-        with col5:
-            conf_f = locale.format_string('%.1f', kpis['indice_confiabilidade'], grouping=True)
-            perc_f = locale.format_string('%.2f', kpis['media_saving_perc'], grouping=True)
+                st.metric("Valor Total Saving", f"R$ {saving_f}")
+                st.metric("Preço Médio Global", f"R$ {preco_f}")
 
-            st.metric("Índice Confiabilidade", f"{conf_f}%")
-            st.metric("Média Saving %", f"{perc_f}%")
+
+            with col5:
+                conf_f = locale.format_string('%.1f', kpis['indice_confiabilidade'], grouping=True)
+                perc_f = locale.format_string('%.2f', kpis['media_saving_perc'], grouping=True)
+
+                st.metric("Índice Confiabilidade", f"{conf_f}%")
+                st.metric("Média Saving %", f"{perc_f}%")
 
         # MIDDLE ROW: 2 colunas - Top highest, Top lowest
-        st.write("---")
-        col_mid1, col_mid2 = st.columns(2)
+            st.write("---")
+            col_mid1, col_mid2 = st.columns(2)
 
-        with col_mid1:
-            st.write("**Top 10 Maiores Saving %**")
-            top_maiores_perc = top10_maiores_saving_perc(df_hist, periodo_max)
-            if not top_maiores_perc.empty:
-                st.dataframe(top_maiores_perc, use_container_width=True, hide_index=True)
-            else:
-                st.info("Sem dados de saving percentual.")
+            with col_mid1:
+                st.write("**Top 10 Maiores Saving %**")
+                top_maiores_perc = top10_maiores_saving_perc(df_hist, periodo_max)
+                if not top_maiores_perc.empty:
+                    st.dataframe(top_maiores_perc, use_container_width=True, hide_index=True)
+                else:
+                    st.info("Sem dados de saving percentual.")
 
-        with col_mid2:
-            st.write("**Top 10 Menores Saving %**")
-            top_menores_perc = top10_menores_saving_perc(df_hist, periodo_max)
-            if not top_menores_perc.empty:
-                st.dataframe(top_menores_perc, use_container_width=True, hide_index=True)
-            else:
-                st.info("Sem dados de saving percentual.")
+            with col_mid2:
+                st.write("**Top 10 Menores Saving %**")
+                top_menores_perc = top10_menores_saving_perc(df_hist, periodo_max)
+                if not top_menores_perc.empty:
+                    st.dataframe(top_menores_perc, use_container_width=True, hide_index=True)
+                else:
+                    st.info("Sem dados de saving percentual.")
 
         # BOTTOM ROW: 1 coluna - Métricas por Centro (todos os centros)
-        st.write("---")
-        st.write("**Métricas por Centro**")
-        metricas_centro = metricas_centros(df_hist, periodo_max)
-        if not metricas_centro.empty:
-            st.dataframe(metricas_centro, use_container_width=True, hide_index=True)
-        else:
-            st.info("Sem dados de centro.")
+            st.write("---")
+            st.write("**Métricas por Centro**")
+            metricas_centro = metricas_centros(df_hist, periodo_max)
+            if not metricas_centro.empty:
+                st.dataframe(metricas_centro, use_container_width=True, hide_index=True)
+            else:
+                st.info("Sem dados de centro.")
 
 else:
     if main_file:

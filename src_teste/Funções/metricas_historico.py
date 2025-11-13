@@ -87,6 +87,7 @@ def kpis_consolidados(df_hist: pd.DataFrame, periodo_max: pd.Timestamp) -> dict:
     kpis_finais = {}
 
     df_hist['saving'] = pd.to_numeric(df_hist['saving'], errors='coerce').fillna(0)
+    df_hist['data'] = pd.to_datetime(df_hist['data'])
     
     inicio_ano_atual = periodo_max.replace(month=1, day=1)
     df_ano_atual_ytd = df_hist[(df_hist['data'] >= inicio_ano_atual) & (df_hist['data'] <= periodo_max)]
@@ -110,10 +111,14 @@ def kpis_consolidados(df_hist: pd.DataFrame, periodo_max: pd.Timestamp) -> dict:
     
     kpis_mensais = calcular_kpis_do_mes(df_mes_inteiro)
     kpis_finais.update(kpis_mensais)
+
+    print("Período atual:", inicio_ano_atual, "→", periodo_max)
+    print("Período anterior:", inicio_ano_anterior, "→", fim_periodo_anterior)
+    print("Saving atual:", kpis_finais['saving_ytd_atual'])
+    print("Saving anterior:", kpis_finais['saving_ytd_anterior'])
     
     return kpis_finais
 
-# Adicione esta NOVA função em Funções/metricas_historico.py
 def calcular_kpis_do_mes(df_mes: pd.DataFrame) -> dict:
     """
     Recebe um DataFrame JÁ FILTRADO para um mês e calcula os KPIs mensais.
