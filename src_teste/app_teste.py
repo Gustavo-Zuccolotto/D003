@@ -363,16 +363,18 @@ if not st.session_state.resultado.empty:
     with col2:
         if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
             try:
-                # Salva os dados de saving
-                salvar_dados_sheets(planilha, modo, resultado_df)
+                with st.spinner("Enviando dados para o Google Sheets..."):
+                    # Salva os dados de saving (Agora vai para a aba 'Historico_Itens' ou 'Historico_Loucas')
+                    salvar_dados_sheets(planilha, modo, resultado_df)
 
-                # Salva os indicadores econômicos se disponíveis
-                df_indicadores_atuais = getattr(st.session_state, 'df_indicadores', None)
-                if df_indicadores_atuais is not None and not df_indicadores_atuais.empty:
-                    salvar_indicadores_sheets(planilha, df_indicadores_atuais)
-                    st.success("Dados e indicadores econômômicos enviados para o Google Sheets!")
-                else:
-                    st.success("Dados enviados para o Google Sheets!")
+                    # Salva os indicadores econômicos se disponíveis
+                    df_indicadores_atuais = getattr(st.session_state, 'df_indicadores', None)
+                    if df_indicadores_atuais is not None and not df_indicadores_atuais.empty:
+                        salvar_indicadores_sheets(planilha, df_indicadores_atuais)
+                        st.success(f"Histórico Global ({modo}) e Indicadores atualizados no Google Sheets!")
+                    else:
+                        st.success(f"Histórico Global ({modo}) atualizado no Google Sheets!")
+                        
             except Exception as e:
                 st.error(f"Erro ao salvar no Google Sheets: {e}")
 

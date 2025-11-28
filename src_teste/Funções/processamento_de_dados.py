@@ -136,12 +136,12 @@ def normalizar_codigo(series: pd.Series) -> pd.Series:
 def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     """
     Limpa e agrega o DataFrame base (JÁ FILTRADO E NORMALIZADO).
-    (Versão 5 - Lógica de Frete Separada usando MERGE)
+    (Versão 5 - Lógica de Frete Separada usando MERGE - CORRIGIDA)
     """
     print("[DEBUG] Iniciando preparar_df_base (V5 - Lógica de Merge)...")
     df = df_filtrado_e_normalizado.copy()
 
-    # --- 1. Normalização (como antes) ---
+    # --- 1. Normalização e Limpeza Inicial ---
     df['Material'] = (
         df['Material']
         .astype(str)
@@ -160,7 +160,7 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         st.error("Erro fatal: A coluna 'CFOP' não foi encontrada para a lógica de frete.")
         st.stop()
 
-    # Garante que os tipos estão corretos (usando a lógica de dicionário limpa)
+    # Garante que os tipos estão corretos
     df['Valor líquido'] = pd.to_numeric(df['Valor líquido'], errors='coerce').fillna(0)
     df['Quantidade_Convertida'] = pd.to_numeric(df['Quantidade_Convertida'], errors='coerce').fillna(0)
 
@@ -180,67 +180,14 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     df_fretes = df[df['is_frete']].groupby(['Material', 'Descrição do item', 'Centro'], as_index=False).agg(
         valor_frete_total=('Valor líquido', 'sum'),
         qtd_frete_total=('Quantidade_Convertida', 'sum')
-    if 'CFOP' not in df.columns:
-        st.error("Erro fatal em preparar_df_base: Coluna 'CFOP' não encontrada.")
-        st.stop()
-    FRETE_CFOPS = {'1352AA', '2352AA'}
-    df['CFOP'] = df['CFOP'].astype(str).str.strip()
-
-    materiais_apenas_frete = pd.Index([]) 
-
-    print("[DEBUG] ...aplicando filtro de 'frete exclusivo'...")
-
-    if not materiais_apenas_frete.empty:
-        print(f"[DEBUG] ...removendo {len(materiais_apenas_frete)} materiais que são 'frete exclusivo'.")
-        df = df[~df['Material'].isin(materiais_apenas_frete)]
-    
-    if df.empty:
-        print("[DEBUG] AVISO: Nenhum material restou após o filtro de 'frete exclusivo'.")
-        return pd.DataFrame()
-
-    # 2. Zerar a quantidade de linhas de frete (para grupos mistos)
-    print("[DEBUG] ...zerando quantidade de linhas de frete (para grupos mistos)...")
-    mask_frete = df['CFOP'].isin(FRETE_CFOPS)
-    
-    # Garante que as colunas sejam numéricas
-    df['Valor líquido'] = pd.to_numeric(df['Valor líquido'], errors='coerce').fillna(0)
-    # Garante que as colunas sejam numéricas
-    df['Valor líquido'] = pd.to_numeric(df['Valor líquido'], errors='coerce').fillna(0)
-    cfops_material = df.groupby('Material')['CFOP'].apply(set)
-    materiais_apenas_frete = cfops_material[cfops_material.apply(lambda s: s.issubset(FRETE_CFOPS))].index
-    #-- INÍCIO DA CORREÇÃO DEFINITIVA (preservada) ---
-    # "Achata" a coluna, pegando apenas os valores numéricos brutos.
-    # Isso remove o "Name: Para: Qtd..." que quebra o pd.to_numeric
-    df['Quantidade_Convertida'] = df['Quantidade_Convertida'].values
-    # --- FIM DA CORREÇÃO DEFINITIVA ---
-
-    # Esta linha agora vai funcionar corretamente
-    df['Quantidade_Convertida'] = pd.to_numeric(df['Quantidade_Convertida'], errors='coerce').fillna(0)
-
-    # NOVA COLUNA PARA SOMA:
-    # Onde a máscara de frete for Verdadeira, usa 0.
-    # Onde for Falsa (não é frete), usa a Quantidade_Convertida.
-    df['Quantidade_Para_Soma'] = np.where(mask_frete, 0.0, df['Quantidade_Convertida'])
-    
-    print("[DEBUG] ...linhas de frete tratadas.")
-    # --- FIM DA LÓGICA DE FRETE ---
-
-
-    # Agrupamento (MODIFICADO)
-    agrupado = df.groupby(['Material', 'Descrição do item', 'Centro'], as_index=False).agg(
-        valor_liquido=('Valor líquido', 'sum'),      # Soma o valor de TUDO (material + frete)
-        quantidade=('Quantidade_Para_Soma', 'sum'), # Soma a quantidade (0 para frete, X para material)
-    )
+    ) # <--- CORREÇÃO: Parêntese fechado aqui e nada de código antigo depois!
 
     # --- 4. Juntar os Resultados (Lógica Robusta) ---
-    # Começa com a base de Itens (Cenário 2)
-    # E junta os fretes (Cenário 3)
-    # Itens "Só Frete" (Cenário 1) não entrarão aqui.
     df_final = pd.merge(
         df_itens, 
         df_fretes, 
         on=['Material', 'Descrição do item', 'Centro'], 
-        how='left' # Começa pela base de ITENS, garantindo que "só frete" seja ignorado
+        how='left' # Garante que "só frete" seja ignorado
     )
     
     # Preenche com 0s onde não houver frete
@@ -248,28 +195,26 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
 
     # --- 5. Implementar Lógica de Exclusão e Cálculo ---
 
-    # Cenário 1: Excluir se SÓ tem frete
-    # (Já foi feito pelo 'how=left' no merge. Se um item não estava em 'df_itens', ele é excluído)
+    # 1. Preço do Item
+    df_final['preco_item_unitario'] = np.where(
+        df_final['qtd_item_total'] > 0,
+        df_final['valor_item_total'] / df_final['qtd_item_total'],
+        0
+    )
     
-    # Cenário 2 e 3: Calcular Preços Unitários Separadamente
-    
-    # 1. Preço do Item (nunca terá divisão por zero, pois partimos de 'df_itens')
-    df_final['preco_item_unitario'] = df_final['valor_item_total'] / df_final['qtd_item_total']
-    
-    # 2. Preço do Frete (dividido pela QTD do FRETE)
+    # 2. Preço do Frete
     df_final['preco_frete_unitario'] = np.where(
         df_final['qtd_frete_total'] > 0,
         df_final['valor_frete_total'] / df_final['qtd_frete_total'],
-        0  # Adiciona 0 se não houver frete (Cenário 2)
+        0 
     )
     
-    # 3. SOMA OS DOIS (Sua Lógica)
+    # 3. SOMA OS DOIS
     df_final['preco_sem_imposto'] = df_final['preco_item_unitario'] + df_final['preco_frete_unitario']
 
-    # 4. Define o 'valor_liquido' e 'quantidade' FINAIS para o relatório
+    # 4. Totais Finais
     df_final['valor_liquido'] = df_final['valor_item_total'] + df_final['valor_frete_total']
-    df_final['quantidade'] = df_final['qtd_item_total'] # <-- Quantidade final é SÓ a do item
-
+    df_final['quantidade'] = df_final['qtd_item_total'] # Quantidade final é SÓ a do item
 
     # Renomeia colunas
     agrupado_final = df_final.rename(columns={
@@ -280,10 +225,8 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     
     print(f"[DEBUG] Concluído: preparar_df_base (V5). {len(agrupado_final)} grupos finais.")
     
-    # Retorna apenas as colunas que o resto do script espera
+    # Retorna apenas as colunas necessárias
     colunas_finais = ['codigo', 'descricao_item', 'centro', 'valor_liquido', 'quantidade', 'preco_sem_imposto']
-    
-    # Garante que apenas as colunas necessárias sejam retornadas
     colunas_presentes = [col for col in colunas_finais if col in agrupado_final.columns]
     return agrupado_final[colunas_presentes]
 
