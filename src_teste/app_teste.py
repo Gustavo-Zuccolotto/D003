@@ -363,8 +363,8 @@ if not st.session_state.resultado.empty:
     with col2:
         if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
             try:
-                with st.spinner("Enviando dados para o Google Sheets..."):
-                    # Salva os dados de saving (Agora vai para a aba 'Historico_Itens' ou 'Historico_Loucas')
+                with st.spinner("Enviando dados para o Google Sheets (Histórico Global)..."):
+                    # Salva os dados de saving (Agora limpa os dados antigos corretamente)
                     salvar_dados_sheets(planilha, modo, resultado_df)
 
                     # Salva os indicadores econômicos se disponíveis
