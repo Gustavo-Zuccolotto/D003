@@ -66,7 +66,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.markdown(f"<h1 class='main-title'>💰 Saving Único (Itens e Louças)</h1>", unsafe_allow_html=True)
+st.markdown(f"<h1 class='main-title'>💰 Saving Consolidado (Itens + Louças)</h1>", unsafe_allow_html=True)
 
 # --- INPUTS DO USUÁRIO ---
 with st.container(border=True):
@@ -89,7 +89,6 @@ if main_file and arquivo_conversao:
         st.stop()
 
     centros = dados_principais['Centro'].unique().astype(str)
-    # Seleção de centros (pode ser útil para filtrar o 1002/1003, mas o 1001 será processado internamente)
     centros_sel = st.multiselect("Selecione os centros para processamento:", centros, default=centros)
 
     if st.button("▶️ Processar Tudo (Consolidado)", type="primary", use_container_width=True):
@@ -118,7 +117,7 @@ if main_file and arquivo_conversao:
             with st.spinner("Calculando Saving de Itens e Louças..."):
                 start_time = time.time()
                 
-                # --- 1. PROCESSAMENTO DE ITENS (Lógica Padrão) ---
+                # --- 1. PROCESSAMENTO DE ITENS ---
                 resultado_itens = processar_itens_refatorado(
                     df_original=dados_filtrados,
                     df_indicadores=df_indicadores,
@@ -130,8 +129,12 @@ if main_file and arquivo_conversao:
                     ano_input=ano_input,
                     df_conversao=mapa_conversao
                 )
+                
+                # TAGGEAMENTO DE TIPO (ITENS)
+                if not resultado_itens.empty:
+                    resultado_itens['tipo'] = 'Itens' # Nova coluna
 
-                # --- 2. PROCESSAMENTO DE LOUÇAS (Lógica Padrão) ---
+                # --- 2. PROCESSAMENTO DE LOUÇAS ---
                 resultado_loucas = processar_loucas_refatorado(
                     df_original=dados_filtrados,
                     dados_ref_loucas=compras_ano_anterior,
@@ -139,29 +142,16 @@ if main_file and arquivo_conversao:
                     df_conversao=mapa_conversao
                 )
 
-                # --- 3. CONSOLIDAÇÃO E TRATAMENTO DE CENTROS ---
-                
-                # Tratamento ITENS: Se for 1001 vira "1001 - Itens", se não mantém (ex: 1002, 1003)
-                if not resultado_itens.empty:
-                    resultado_itens['centro'] = resultado_itens['centro'].astype(str)
-                    mask_1001_itens = resultado_itens['centro'] == '1001'
-                    resultado_itens.loc[mask_1001_itens, 'centro'] = '1001 - Itens'
-                    # Remove coluna auxiliar de tipo se existir, pois o centro já dirá o que é
-                    if 'tipo' in resultado_itens.columns:
-                        resultado_itens = resultado_itens.drop(columns=['tipo'])
-
-                # Tratamento LOUÇAS: Tudo vira "1001 - Louças"
+                # TAGGEAMENTO DE TIPO (LOUÇAS)
                 if not resultado_loucas.empty:
-                    resultado_loucas['centro'] = '1001 - Louças'
-                    if 'tipo' in resultado_loucas.columns:
-                        resultado_loucas = resultado_loucas.drop(columns=['tipo'])
+                    resultado_loucas['tipo'] = 'Louças' # Nova coluna
 
-                # Concatenação Final
+                # --- 3. CONSOLIDAÇÃO ---
                 if resultado_itens.empty and resultado_loucas.empty:
                     st.warning("Nenhum dado gerado.")
                     st.session_state.resultado = pd.DataFrame()
                 else:
-                    # Une tudo num dataframe só
+                    # Concatena mantendo a coluna 'tipo'
                     resultado_final = pd.concat([resultado_itens, resultado_loucas], ignore_index=True)
                     st.session_state.resultado = resultado_final
                 
@@ -176,19 +166,8 @@ if main_file and arquivo_conversao:
 if not st.session_state.resultado.empty:
     resultado_df = st.session_state.resultado
 
-    # O filtro agora considera os novos nomes de centro (1001 - Itens, 1001 - Louças, 1002, etc)
-    # Como o usuário seleciona os originais no multiselect (1001, 1002), precisamos ajustar a lógica de exibição
-    # Se o usuário selecionou '1001', mostramos tanto '1001 - Itens' quanto '1001 - Louças'
-    
-    centros_exibicao = []
-    for c in centros_sel:
-        if str(c) == '1001':
-            centros_exibicao.append('1001 - Itens')
-            centros_exibicao.append('1001 - Louças')
-        else:
-            centros_exibicao.append(str(c))
-            
-    resultado_filtrado = resultado_df[resultado_df['centro'].isin(centros_exibicao)]
+    # Filtro visual apenas
+    resultado_filtrado = resultado_df[resultado_df['centro'].isin(centros_sel)]
 
     if not resultado_filtrado.empty:
         kpis_para_tela = calcular_kpis_do_mes(resultado_filtrado)
@@ -204,8 +183,10 @@ if not st.session_state.resultado.empty:
 
     st.write("### Resultados Detalhados (Consolidado)")
     
+    # Configuração de colunas: Adicionado 'tipo'
     column_config = {
-        "centro": st.column_config.TextColumn("Centro / Tipo"),
+        "tipo": st.column_config.TextColumn("Categoria (Tipo)"), # Coluna nova
+        "centro": st.column_config.TextColumn("Centro"),
         "valor_liquido_total": st.column_config.NumberColumn("Valor Líquido", format="R$ %.2f"),
         "preco_sem_imposto": st.column_config.NumberColumn("Preço S/ Imp", format="R$ %.2f"),
         "preco_anterior": st.column_config.NumberColumn("Preço Ant.", format="R$ %.2f"),
@@ -214,11 +195,9 @@ if not st.session_state.resultado.empty:
         "saving_perc": st.column_config.NumberColumn("Saving %", format="%.2f%%"),
     }
     
-    # Reorganiza colunas para 'centro' ficar em destaque
-    cols_order = ['data', 'centro', 'codigo', 'descricao_item', 'quantidade', 'valor_liquido_total', 'saving', 'saving_perc']
-    # Pega colunas que existem no df
+    # Reorganiza colunas para 'tipo' e 'centro' ficarem no começo
+    cols_order = ['data', 'tipo', 'centro', 'codigo', 'descricao_item', 'quantidade', 'valor_liquido_total', 'saving', 'saving_perc']
     cols_existentes = [c for c in cols_order if c in resultado_filtrado.columns]
-    # Adiciona o resto
     cols_restantes = [c for c in resultado_filtrado.columns if c not in cols_existentes]
     
     st.dataframe(resultado_filtrado[cols_existentes + cols_restantes], use_container_width=True, hide_index=True, column_config=column_config)
@@ -241,7 +220,7 @@ if not st.session_state.resultado.empty:
                     df_indicadores_atuais = st.session_state.df_indicadores
                     historico_atualizado = atualizar_historico_indicadores(historico_antigo, df_indicadores_atuais)
 
-                    # Salva TUDO em uma única aba, pois resultado_filtrado já contém Itens e Louças tratados
+                    # Salva TUDO em uma única aba (incluindo a coluna 'tipo')
                     salvar_relatorio_excel_completo(
                         caminho_arquivo=caminho_arquivo_ano,
                         df_resultado_mes=st.session_state.resultado,
@@ -269,7 +248,6 @@ if not st.session_state.resultado.empty:
                         metricas_centro_pdf = metricas_centros(df_historico_global, periodo_max)
                         report_date_str = periodo_max.strftime('%B de %Y').capitalize() if periodo_max else ""
                         
-                        # Tratamento variação
                         cols_ind = [c for c in historico_atualizado.columns if c.startswith('Variação')]
                         df_var_v = pd.DataFrame(columns=['Indicador', 'Variação'])
                         if cols_ind and not historico_atualizado.empty:
@@ -294,15 +272,15 @@ if not st.session_state.resultado.empty:
                 placeholder_mensagens.error(f"Erro ao salvar: {e}")
                 st.exception(e)
 
-    # --- BOTÃO SALVAR SHEETS (AGORA UNIFICADO) ---
+    # --- BOTÃO SALVAR SHEETS (ABA ÚNICA) ---
     with col2:
         if criar_botao_padrao("Salvar no Sheets (Aba Única)", "☁️", "sheets_button"):
             try:
                 with st.spinner("Enviando tabela consolidada para o Google Sheets..."):
                     df_total = st.session_state.resultado
                     
-                    # Salva TUDO na aba 'saving_consolidado' (ou nome que preferir)
-                    # Não há mais separação de 'itens' e 'louças'
+                    # Salva TUDO na aba 'saving_consolidado'
+                    # Vai com a coluna 'tipo' (Itens/Louças) e 'centro' original (1001, 1002...)
                     if not df_total.empty:
                         salvar_dados_sheets(planilha, 'saving_consolidado', df_total)
 
@@ -348,7 +326,6 @@ if not st.session_state.resultado.empty:
             
             st.line_chart(serie_saving_mensal(df_hist))
             
-            # Tabelas de Top 10 e Centros
             c1, c2 = st.columns(2)
             with c1: 
                 st.write("**Top 10 Maiores %**")

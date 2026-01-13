@@ -1,21 +1,19 @@
+import os
+import json
 import gspread
-import gspread.utils
-from oauth2client.service_account import ServiceAccountCredentials
-from datetime import datetime
 import pandas as pd
-from pathlib import Path
 import time
 import traceback
+from dotenv import load_dotenv
+from oauth2client.service_account import ServiceAccountCredentials
+from pathlib import Path
+load_dotenv()
 
-# --- CONFIGURAÇÕES DE CAMINHO E CREDENCIAIS ---
-script_dir = Path(__file__).resolve().parent
-project_root = script_dir.parent.parent
-# Ajuste o nome do arquivo JSON se necessário
-CREDENTIALS_FILE = project_root / "Integração API Google Sheets" / "d003-454913-9215de3b3718.json"
+GOOGLE_CREDENTIALS_JSON = os.getenv("GOOGLE_SHEETS_CREDENTIALS")
 SHARED_EMAILS = ['gzt@certi.org.br', 'gko@certi.org.br', 'apu@certi.org.br']
 
 def _get_column_letter(col_idx):
-    """Converte um índice de coluna (base 1) para sua letra em notação A1 (ex: 1->A, 28->AB)."""
+    """Converte um índice de coluna (base 1) para sua letra em notação A1."""
     letter = ''
     while col_idx > 0:
         col_idx, remainder = divmod(col_idx - 1, 26)
@@ -23,19 +21,17 @@ def _get_column_letter(col_idx):
     return letter
 
 def autenticar_google_sheets():
-    """
-    Autentica, retorna um cliente do Google Sheets e garante que a planilha
-    esteja sempre compartilhada com os usuários corretos.
-    """
+    """Autentica usando a variável de ambiente e retorna o cliente e a planilha."""
     scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
     
-    if not CREDENTIALS_FILE.exists():
-        raise FileNotFoundError(f"Arquivo de credenciais não encontrado: {CREDENTIALS_FILE}")
+    if not GOOGLE_CREDENTIALS_JSON:
+        raise ValueError("A variável de ambiente GOOGLE_SHEETS_CREDENTIALS não foi definida.")
 
-    credentials = ServiceAccountCredentials.from_json_keyfile_name(str(CREDENTIALS_FILE), scope)
+    creds_dict = json.loads(GOOGLE_CREDENTIALS_JSON)
+    credentials = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
     client = gspread.authorize(credentials)
     
-    nome_planilha = "Base de Dados Unificada"
+    nome_planilha = "Base de Dados Unificada - Saving"
     
     try:
         planilha = client.open(nome_planilha)
@@ -49,12 +45,9 @@ def autenticar_google_sheets():
         
         for email in SHARED_EMAILS:
             if email not in emails_com_acesso:
-                try:
-                    planilha.share(email, perm_type='user', role='writer')
-                except Exception as e:
-                    print(f"Falha ao compartilhar com {email}: {e}")
+                planilha.share(email, perm_type='user', role='writer')
     except Exception as e:
-        print(f"Aviso: Não foi possível verificar permissões: {e}")
+        print(f"Aviso ao gerenciar permissões: {e}")
 
     return client, planilha
 
@@ -64,7 +57,6 @@ def salvar_dados_sheets(planilha, modo, dados):
     CORREÇÃO: Limpa formatação (R$, %) dos dados antigos antes de salvar.
     """
     try:
-        # 1. PREPARAÇÃO
         nome_aba = f"Historico_{modo.replace('ç', 'c').capitalize()}"
         
         if 'codigo' not in dados.columns or 'data' not in dados.columns:
@@ -72,7 +64,6 @@ def salvar_dados_sheets(planilha, modo, dados):
 
         df_novo = dados.copy()
         
-        # Garante tipos e cria colunas auxiliares
         df_novo['data'] = pd.to_datetime(df_novo['data'])
         df_novo['Ano'] = df_novo['data'].dt.year
         df_novo['Mês'] = df_novo['data'].dt.month
@@ -85,7 +76,6 @@ def salvar_dados_sheets(planilha, modo, dados):
         cols_auxiliares = ['Ano', 'Mês']
         header_final = [col for col in df_novo.columns if col not in cols_auxiliares]
 
-        # 2. LEITURA DOS DADOS ANTIGOS
         try:
             worksheet = planilha.worksheet(nome_aba)
         except gspread.exceptions.WorksheetNotFound:
@@ -95,23 +85,18 @@ def salvar_dados_sheets(planilha, modo, dados):
         else:
             registros = worksheet.get_all_records()
             existing_df = pd.DataFrame(registros)
-        
-        # --- CORREÇÃO DO BUG DO ZERO ---
-        # Limpa os dados antigos (remove R$, %, troca vírgula por ponto)
+
         if not existing_df.empty:
             cols_numericas = ['valor_liquido_total', 'preco_sem_imposto', 'ref_merc', 'preco_anterior', 'saving', 'saving_perc']
             for col in cols_numericas:
                 if col in existing_df.columns:
-                    # Converte para string, remove caracteres indesejados e converte para float
                     existing_df[col] = (
                         existing_df[col].astype(str)
-                        .str.replace(r'[R$\s.%]', '', regex=True) # Remove R$, espaço, ponto de milhar e %
-                        .str.replace(',', '.', regex=False)       # Troca vírgula decimal por ponto
+                        .str.replace(r'[R$\s.%]', '', regex=True)
+                        .str.replace(',', '.', regex=False)     
                     )
-                    # Agora converte para numérico seguro
                     existing_df[col] = pd.to_numeric(existing_df[col], errors='coerce')
 
-        # 3. FILTRAGEM
         df_historico_mantido = pd.DataFrame(columns=header_final)
         
         if not existing_df.empty:
@@ -120,7 +105,6 @@ def salvar_dados_sheets(planilha, modo, dados):
                 filtro_mesmo_periodo = (existing_df['Data'].dt.year == ano_atual) & (existing_df['Data'].dt.month == mes_atual)
                 df_historico_mantido = existing_df[~filtro_mesmo_periodo].copy()
         
-        # 4. CONCATENAÇÃO
         df_novo_limpo = df_novo.drop(columns=cols_auxiliares)
         df_final = pd.concat([df_historico_mantido, df_novo_limpo], ignore_index=True)
         
@@ -131,25 +115,19 @@ def salvar_dados_sheets(planilha, modo, dados):
             df_final.sort_values(by='Data', inplace=True)
             df_final['Data'] = df_final['Data'].dt.strftime('%Y-%m-%d')
 
-        # 5. TRATAMENTO FINAL DE NÚMEROS (Garante que tudo seja float)
         cols_numericas = ['valor_liquido_total', 'preco_sem_imposto', 'ref_merc', 'preco_anterior', 'saving', 'saving_perc']
         for col in cols_numericas:
             if col in df_final.columns:
                 df_final[col] = pd.to_numeric(df_final[col], errors='coerce').fillna(0)
 
-        # Ajuste percentual (Divide por 100 pois o Sheets multiplica por 100 ao formatar como %)
         if 'saving_perc' in df_final.columns:
-            # Atenção: Se os dados vieram do antigo (ex: "12,50%"), viraram 12.50. 
-            # Se vieram do novo, já são 12.50.
-            # O Sheets precisa de 0.125 para mostrar 12,50%. Portanto, dividimos tudo por 100.
+
             df_final['saving_perc'] = df_final['saving_perc'] / 100.0
 
-        # 6. ESCRITA
         worksheet.clear()
         dados_lista = [df_final.columns.tolist()] + df_final.fillna('').values.tolist()
         worksheet.update(dados_lista, value_input_option='USER_ENTERED')
         
-        # 7. FORMATAÇÃO
         time.sleep(1)
         num_rows = len(dados_lista)
         if num_rows > 1:
