@@ -76,33 +76,48 @@ with st.container(border=True):
     with col_data2:
         ano_input = st.number_input("🗓️ Informe o ano", min_value=2020, max_value=2100, value=datetime.now().year)
     
-    main_file = st.file_uploader("📤 Carregue o relatório principal aqui (Completo)", type=["xlsx", "xls"])
-    arquivo_conversao = st.file_uploader("🔃 Carregue a Planilha de Conversão (Excel ou CSV)", type=["xlsx", "xls", "csv"])
+    st.info("ℹ️ As tabelas de Conversão, Inputs Manuais e Referências serão carregadas automaticamente do Google Sheets.")
+    
+    # Manteve apenas o arquivo que muda todo mês
+    main_file = st.file_uploader("📤 Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])
 
 # --- PROCESSAMENTO PRINCIPAL ---
-if main_file and arquivo_conversao: 
+# --- PROCESSAMENTO PRINCIPAL ---
+# Nota: removemos 'arquivo_conversao' da condição do if
+if main_file: 
     try:
+        # Carrega o relatório mensal (Upload Manual)
         dados_principais = carregar_dados(main_file)
-        mapa_conversao = carregar_planilha_conversao(arquivo_conversao)
+        
+        # Carrega Conversão direto do Sheets (passando o objeto planilha)
+        with st.spinner("Carregando tabela de conversão do Google Sheets..."):
+            mapa_conversao = carregar_planilha_conversao(planilha)
+
     except (ValueError, IOError) as e:
-        st.error(f"❌ Erro ao carregar arquivos: {e}")
+        st.error(f"❌ Erro ao carregar dados: {e}")
         st.stop()
 
     centros = dados_principais['Centro'].unique().astype(str)
     centros_sel = st.multiselect("Selecione os centros para processamento:", centros, default=centros)
 
     if st.button("▶️ Processar Tudo (Consolidado)", type="primary", use_container_width=True):
+        # ... (código de filtro de centros mantém igual) ...
         dados_filtrados = dados_principais[dados_principais['Centro'].isin(centros_sel)].copy()
         if dados_filtrados.empty:
             st.warning("Nenhum dado encontrado para os centros selecionados.")
             st.stop()
 
         try:
-            with st.spinner("Carregando arquivos e indicadores..."):
-                inputs_fixos, inputs_itens = carregar_inputs_manuais(ano_input)
-                compras_ano_anterior = carregar_dados_compras_ano_anterior(ano_input - 1)
-                
+            with st.spinner("Conectando ao Sheets e baixando inputs..."):
+                # --- AQUI ESTÁ A MUDANÇA CRÍTICA ---
+                # Passamos 'planilha' em vez de caminhos de arquivo
+                inputs_fixos, inputs_itens = carregar_inputs_manuais(planilha, ano_input)
+                compras_ano_anterior = carregar_dados_compras_ano_anterior(planilha, ano_input - 1)
+                referencia_itens = carregar_referencia_itens(planilha) # Ref_Itens agora vem do Sheets
+                # -----------------------------------
+
                 df_indicadores = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
+                # ... resto do código continua igual ...
                 if df_indicadores.empty:
                     raise ValueError("Não foi possível coletar os indicadores econômicos.")
                 st.session_state.df_indicadores = df_indicadores
@@ -111,8 +126,7 @@ if main_file and arquivo_conversao:
                 if msg_aviso:
                     st.warning(msg_aviso)
 
-                ref_path = Path("./Referencias/Ref_Itens.xlsx")
-                referencia_itens = carregar_referencia_itens(ref_path)
+                
 
             with st.spinner("Calculando Saving de Itens e Louças..."):
                 start_time = time.time()
@@ -388,7 +402,6 @@ if not st.session_state.resultado.empty:
             st.info("Arquivo de histórico vazio.")
 
 else:
-    if main_file and not arquivo_conversao:
-        st.info("Aguardando o upload da Planilha de Conversão...")
-    elif not main_file:
-        st.info("Aguardando upload dos arquivos.")
+    # Correção: Como a conversão agora vem do Sheets, não verificamos mais 'arquivo_conversao' aqui
+    if not main_file:
+        st.info("Aguardando upload do Relatório Mensal (Excel).")

@@ -1,8 +1,34 @@
 import pandas as pd
 import streamlit as st
 from pathlib import Path
+import gspread
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+
+def _ler_aba_como_df(planilha, nome_aba):
+    """
+    Lê uma aba do Google Sheets e retorna um DataFrame,
+    garantindo que tudo seja lido como string inicialmente para preservar zeros.
+    """
+    try:
+        worksheet = planilha.worksheet(nome_aba)
+        # Pega todos os valores como lista de listas (preserva '001' como string se formatado como texto)
+        dados = worksheet.get_all_values()
+        
+        if not dados:
+            return pd.DataFrame()
+
+        # A primeira linha é o cabeçalho
+        headers = dados[0]
+        linhas = dados[1:]
+
+        df = pd.DataFrame(linhas, columns=headers)
+        return df
+    except gspread.exceptions.WorksheetNotFound:
+        st.error(f"Aba '{nome_aba}' não encontrada no Google Sheets.")
+        raise
+    except Exception as e:
+        raise IOError(f"Erro ao ler a aba '{nome_aba}': {str(e)}")
 
 def _formatar_planilha_pos_salvamento(caminho_arquivo: Path, abas_para_formatar: list):
     """
@@ -57,136 +83,148 @@ def carregar_dados(arquivo):
 # Em: Funções/manipulação_de_arquivos.py
 
 # @st.cache_data # Mantenha comentado por enquanto
-def carregar_planilha_conversao(arquivo_upload):
+# @st.cache_data
+def carregar_planilha_conversao(planilha):
     """
-    Carrega o arquivo de conversão de unidades (Excel ou CSV) e o normaliza.
-    Retorna um DICIONÁRIO (mapa) para consulta rápida.
+    Lê a aba 'Conversao' do Google Sheets.
+    Mantém a lógica de extração de código (Regex) caso os dados tenham sido colados brutos.
     """
-    if arquivo_upload is None: return {} # Retorna um dicionário vazio
-    
-    # --- Mapeamento das colunas REAIS do arquivo ---
+    # Nomes das colunas esperadas (ajuste se no Sheets estiver diferente)
     COL_MATERIAL_RAW = "Material"
+    COL_UNIDADE_DE_RAW = "Unidade de medida do pedido"
+    COL_FATOR_RAW = "Conversão na unidade de medida básica"
     
-    # --- CORREÇÃO BASEADA NA SUA ÚLTIMA MUDANÇA ---
-    # Agora que você renomeou a coluna no Excel, lemos a que não tem ".1"
-    COL_UNIDADE_DE_RAW = "Unidade de medida do pedido" 
-    # --- FIM DA CORREÇÃO ---
-    
-    COL_FATOR_RAW = "Conversão na unidade de medida básica" 
-    
-    # --- Nomes FINAIS que o resto do app espera ---
+    # Nomes finais
     COL_MATERIAL_FINAL = "Material"
     COL_UNIDADE_DE_FINAL = "De: Unidade"
     COL_FATOR_FINAL = "Para: Qtd."
 
     try:
-        # Verifica a extensão do arquivo
-        nome_arquivo = arquivo_upload.name
-        if nome_arquivo.endswith('.csv'):
-            df_conversao = pd.read_csv(
-                arquivo_upload,
-                dtype={COL_MATERIAL_RAW: str},
-                decimal=',', sep=';', keep_default_na=False
-            )
-        elif nome_arquivo.endswith(('.xls', '.xlsx')):
-            df_conversao = pd.read_excel(
-                arquivo_upload,
-                dtype={COL_MATERIAL_RAW: str},
-                keep_default_na=False
-            )
-        else:
-            raise IOError("Formato de arquivo de conversão não suportado. Use .csv ou .xlsx.")
-
-        # Validação das colunas REAIS
-        colunas_necessarias = [COL_MATERIAL_RAW, COL_UNIDADE_DE_RAW, COL_FATOR_RAW]
-        if not all(col in df_conversao.columns for col in colunas_necessarias):
-            raise IOError(f"O arquivo de conversão não contém as colunas esperadas: {colunas_necessarias}. Colunas encontradas: {df_conversao.columns.tolist()}")
-            
-        # --- ETAPA DE TRANSFORMAÇÃO ---
+        df_conversao = _ler_aba_como_df(planilha, "Conversao")
         
-        # 1. Extrai o código do material (ex: 10051652000) de "(10051652000)"
+        # Validação simples
+        if df_conversao.empty:
+            return {}
+
+        # 1. Extração e Limpeza (Mantendo sua lógica original de Regex)
+        # Garante que tratamos como string antes do regex
         df_conversao[COL_MATERIAL_FINAL] = (
             df_conversao[COL_MATERIAL_RAW]
             .astype(str)
-            .str.extract(r'\((\d+)\)')[0] # Pega "10051652000" e ignora "0.05", "602" etc.
-            .str.lstrip('0')               # Limpa zeros à esquerda por segurança
+            .str.extract(r'\((\d+)\)')[0]
+            .fillna(df_conversao[COL_MATERIAL_RAW]) # Fallback: se não tiver parenteses, usa o valor direto
+            .str.strip()
+            .str.lstrip('0')
         )
         
-        # 2. Converte a coluna de fator para numérico
+        # 2. Converte fator para numérico (substitui vírgula por ponto se necessário)
         df_conversao[COL_FATOR_FINAL] = pd.to_numeric(
-            df_conversao[COL_FATOR_RAW], errors='coerce'
+            df_conversao[COL_FATOR_RAW].astype(str).str.replace(',', '.'), 
+            errors='coerce'
         )
         
-        # 3. Pega a coluna de unidade (ex: 'RL', 'CX')
+        # 3. Unidade
         df_conversao[COL_UNIDADE_DE_FINAL] = (
             df_conversao[COL_UNIDADE_DE_RAW]
             .astype(str)
             .str.strip()
-            .str.upper() # Normaliza para maiúscula
+            .str.upper()
         )
 
-        # 4. Remove linhas onde a extração ou conversão falhou
         df_conversao.dropna(subset=[COL_MATERIAL_FINAL, COL_FATOR_FINAL, COL_UNIDADE_DE_FINAL], inplace=True)
 
-        # 5. CRIA O DICIONÁRIO (A MUDANÇA PRINCIPAL)
-        # Cria um DataFrame limpo
         df_final = df_conversao[[COL_MATERIAL_FINAL, COL_UNIDADE_DE_FINAL, COL_FATOR_FINAL]].copy()
 
-        # Cria o mapa de (Material, Unidade) -> Fator
-        # Isso transforma o DataFrame em um dicionário Python limpo
         mapa_dicionario = pd.Series(
             df_final[COL_FATOR_FINAL].values,
             index=pd.MultiIndex.from_frame(df_final[[COL_MATERIAL_FINAL, COL_UNIDADE_DE_FINAL]])
         ).to_dict()
             
-        print(f"[DEBUG] Mapa de conversão (dicionário) criado com {len(mapa_dicionario)} regras.")
+        print(f"[DEBUG] Mapa de conversão carregado do Sheets: {len(mapa_dicionario)} regras.")
         return mapa_dicionario
         
     except Exception as e:
-        raise IOError(f"Erro ao ler o arquivo de conversão: {e}")
+        raise IOError(f"Erro ao processar aba Conversao: {e}")
+    
+def carregar_dados_compras_ano_anterior(planilha, ano_anterior):
+    """
+    Lê a aba 'Ref_Compras'.
+    Se você costuma ter uma aba por ano (ex: Compras_2024), mude o nome da aba abaixo 
+    ou renomeie sua aba no Sheets para apenas 'Ref_Compras'.
+    """
+    nome_aba = "Ref_Compras" # Ou f"Compras_{ano_anterior}" se preferir dinâmico
+    
+    try:
+        dados_compras = _ler_aba_como_df(planilha, nome_aba)
+        dados_compras.columns = dados_compras.columns.str.strip()
+        
+        # Seleção e renomeação igual ao original
+        if 'Código' in dados_compras.columns and 'Preço Médio' in dados_compras.columns:
+            dados_compras = dados_compras[['Código', 'Preço Médio']].copy()
+            dados_compras['Código'] = dados_compras['Código'].astype(str)
+            
+            # Converter preço para float
+            dados_compras['Preço Médio'] = pd.to_numeric(
+                dados_compras['Preço Médio'].astype(str).str.replace(',', '.'), 
+                errors='coerce'
+            )
+            
+            dados_compras = dados_compras.dropna().drop_duplicates(subset=['Código'])
+            dados_compras = dados_compras.rename(columns={'Preço Médio': 'preco_anterior'})
+            return dados_compras
+        else:
+            raise ValueError(f"As colunas 'Código' e 'Preço Médio' não foram encontradas na aba {nome_aba}")
+            
+    except Exception as e:
+        raise IOError(f"Erro ao ler Compras do Sheets: {str(e)}")
 
 
 # @st.cache_data
-def carregar_inputs_manuais(ano: int):
-    base_path = Path("./Inputs_Manuais")
-    file_path = base_path / f"Inputs_Manuais_{ano}.xlsx"
-    if not file_path.exists(): raise FileNotFoundError(f"Arquivo de inputs manuais não encontrado: {file_path}")
+# @st.cache_data
+def carregar_inputs_manuais(planilha, ano):
+    """
+    Lê as abas 'Inputs_Fixos' e 'Inputs_Itens' do Sheets.
+    O argumento 'ano' é mantido para compatibilidade, mas os dados vêm das abas fixas.
+    """
     try:
-        xls = pd.ExcelFile(file_path)
-        inputs_itens = pd.read_excel(xls, sheet_name="Itens")
+        # Carrega aba de Itens
+        inputs_itens = _ler_aba_como_df(planilha, "Inputs_Itens")
         inputs_itens.columns = inputs_itens.columns.str.strip()
-        inputs_itens['codigo'] = inputs_itens['codigo'].astype(str)
-        inputs_fixos = pd.read_excel(xls, sheet_name='Fixos')
+        
+        # Garante que codigo é string
+        if 'codigo' in inputs_itens.columns:
+            inputs_itens['codigo'] = inputs_itens['codigo'].astype(str)
+        
+        # Converte as colunas de valores mensais (jan, fev...) para numérico
+        cols_numericas = ['mercado_perc', 'numero_dias'] + [c for c in inputs_itens.columns if c.lower() in ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']]
+        for col in cols_numericas:
+            if col in inputs_itens.columns:
+                inputs_itens[col] = pd.to_numeric(inputs_itens[col].astype(str).str.replace(',', '.'), errors='coerce')
+
+        # Carrega aba de Fixos
+        inputs_fixos = _ler_aba_como_df(planilha, "Inputs_Fixos")
+        # Converte valores dos fixos para float
+        for col in inputs_fixos.columns:
+            inputs_fixos[col] = pd.to_numeric(inputs_fixos[col].astype(str).str.replace(',', '.'), errors='coerce')
+
         return inputs_fixos, inputs_itens
     except Exception as e:
-        raise IOError(f"Erro ao ler o arquivo de inputs manuais '{file_path.name}': {str(e)}")
+        raise IOError(f"Erro ao ler Inputs Manuais do Sheets: {str(e)}")
 
 
 # @st.cache_data
-def carregar_referencia_itens(ref_file_path: Path):
-    if not ref_file_path or not ref_file_path.exists(): raise FileNotFoundError(f"Arquivo de referência de Itens não encontrado: {ref_file_path}")
+# @st.cache_data
+def carregar_referencia_itens(planilha):
+    """
+    Lê a aba 'Ref_Itens'.
+    """
     try:
-        referencia = pd.read_excel(ref_file_path, dtype=str)
-        referencia.columns = referencia.columns.str.strip().str.lower().str.replace('[^a-z0-9_]', '', regex=True)
+        referencia = _ler_aba_como_df(planilha, "Ref_Itens")
+        # Normaliza nomes das colunas para bater com a lógica antiga (remove caracteres especiais e lower)
+        referencia.columns = referencia.columns.str.strip().str.lower().str.replace(r'[^a-z0-9_]', '', regex=True)
         return referencia
     except Exception as e:
-        raise IOError(f"Erro ao ler o arquivo de referência de Itens: {str(e)}")
-
-
-# @st.cache_data
-def carregar_dados_compras_ano_anterior(ano_anterior: int):
-    base_path = Path("./Compras")
-    file_path = base_path / f"Compras_{ano_anterior}.xlsx"
-    if not file_path.exists(): raise FileNotFoundError(f"Arquivo de compras do ano anterior não encontrado: {file_path}")
-    try:
-        xls = pd.ExcelFile(file_path)
-        dados_compras = pd.read_excel(file_path, sheet_name=xls.sheet_names[0], dtype={'Código': str}, decimal=',')
-        dados_compras.columns = dados_compras.columns.str.strip()
-        dados_compras = dados_compras[['Código', 'Preço Médio']].copy().dropna().drop_duplicates(subset=['Código'])
-        dados_compras = dados_compras.rename(columns={'Preço Médio': 'preco_anterior'})
-        return dados_compras
-    except Exception as e:
-        raise IOError(f"Erro ao ler o arquivo de compras '{file_path.name}': {str(e)}")
+        raise IOError(f"Erro ao ler Ref_Itens do Sheets: {str(e)}")
     
 
 def carregar_historico_indicadores(caminho_arquivo: Path):
