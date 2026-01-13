@@ -273,21 +273,72 @@ if not st.session_state.resultado.empty:
                 st.exception(e)
 
     # --- BOTÃO SALVAR SHEETS (ABA ÚNICA) ---
+    # --- BOTÃO SALVAR SHEETS (COM GERAÇÃO AUTOMÁTICA DE COMPRAS EM DEZEMBRO) ---
     with col2:
         if criar_botao_padrao("Salvar no Sheets (Aba Única)", "☁️", "sheets_button"):
             try:
                 with st.spinner("Enviando tabela consolidada para o Google Sheets..."):
                     df_total = st.session_state.resultado
                     
-                    # Salva TUDO na aba 'saving_consolidado'
-                    # Vai com a coluna 'tipo' (Itens/Louças) e 'centro' original (1001, 1002...)
+                    # 1. Salva o Saving do Mês Atual (Rotina Padrão)
                     if not df_total.empty:
                         salvar_dados_sheets(planilha, 'saving_consolidado', df_total)
 
-                    # Indicadores continuam em aba separada
+                    # 2. Salva Indicadores (Rotina Padrão)
                     df_ind = getattr(st.session_state, 'df_indicadores', None)
                     if df_ind is not None and not df_ind.empty:
                         salvar_indicadores_sheets(planilha, df_ind)
+
+                    # --- NOVA ROTINA: GERAÇÃO DE COMPRAS (SÓ EM DEZEMBRO) ---
+                    if mes_input_nome == "Dezembro":
+                        st.info(f"🎅 Fechamento de Dezembro detectado: Calculando Média Ponderada de {ano_input}...")
+                        
+                        # --- CORREÇÃO AQUI ---
+                        # Importamos cada função do seu respectivo arquivo correto
+                        from Funções.manipulação_de_arquivos import gerar_base_compras_novo_ano
+                        from Funções.historico import carregar_historico_saving 
+                        # ---------------------
+                        
+                        # Carrega o histórico completo (que contém todos os meses do ano)
+                        arquivo_hist = st.session_state.get('arquivo_salvo')
+                        if not arquivo_hist or not Path(arquivo_hist).exists():
+                            arquivo_hist = Path("Historico_Global_Consolidado.xlsx")
+
+                        if Path(arquivo_hist).exists():
+                            df_anual = carregar_historico_saving(arquivo_hist)
+                            
+                            if not df_anual.empty and 'data' in df_anual.columns:
+                                # Filtra APENAS o ano que está sendo processado
+                                df_anual['data'] = pd.to_datetime(df_anual['data'])
+                                df_anual_filtrado = df_anual[df_anual['data'].dt.year == ano_input]
+                                
+                                # Gera a base (Média Ponderada do Ano Inteiro)
+                                df_compras_prox_ano = gerar_base_compras_novo_ano(df_anual_filtrado)
+                                
+                                if not df_compras_prox_ano.empty:
+                                    nome_aba_nova = f"Compras_{ano_input}"
+                                    
+                                    try:
+                                        try:
+                                            ws_compras = planilha.worksheet(nome_aba_nova)
+                                            ws_compras.clear()
+                                        except:
+                                            ws_compras = planilha.add_worksheet(title=nome_aba_nova, rows="2000", cols="10")
+                                        
+                                        ws_compras.update([df_compras_prox_ano.columns.values.tolist()] + df_compras_prox_ano.fillna('').values.tolist())
+                                        
+                                        st.success(f"✅ Base '{nome_aba_nova}' criada com sucesso! (Média ponderada do ano inteiro)")
+                                        st.balloons()
+                                        
+                                    except Exception as e_sheet:
+                                        st.error(f"Erro ao criar aba '{nome_aba_nova}' no Sheets: {e_sheet}")
+                                else:
+                                    st.warning(f"Não foi possível gerar a base de compras: Nenhum dado válido encontrado em {ano_input}.")
+                            else:
+                                st.warning("Histórico anual vazio ou sem coluna de data.")
+                        else:
+                            st.warning(f"Arquivo de histórico ({arquivo_hist}) não encontrado para gerar a base anual.")
+                    # -----------------------------------------------------------
 
                     st.success("Google Sheets atualizado! Aba: 'saving_consolidado'")
                         

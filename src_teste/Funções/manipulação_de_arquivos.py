@@ -317,3 +317,59 @@ def atualizar_historico_global(df_novo_mes: pd.DataFrame, modo: str):
         raise IOError(f"Erro ao salvar Histórico Global: {e}")
 
     return df_final
+
+# --- Adicione no final do arquivo: Funções/manipulação_de_arquivos.py ---
+
+def gerar_base_compras_novo_ano(df_historico_ano: pd.DataFrame):
+    """
+    Gera a base de Compras para o próximo ano (ex: Compras_2026),
+    usando a MÉDIA PONDERADA de TODOS os meses do ano atual.
+    
+    Fórmula: Soma(Valor Líquido Total do Ano) / Soma(Quantidade Total do Ano)
+    """
+    print("--- Gerando Base de Compras (Ano Completo) para o próximo ciclo ---")
+    
+    if df_historico_ano.empty:
+        print("Erro: Histórico vazio.")
+        return pd.DataFrame()
+
+    # 1. Filtra apenas linhas com quantidade válida (evita divisão por zero)
+    # Não filtramos mais por mês (usamos o ano todo que vier no df_historico_ano)
+    df_valido = df_historico_ano[df_historico_ano['quantidade'] > 0].copy()
+    
+    if df_valido.empty:
+        print("Aviso: Nenhum dado com quantidade > 0 encontrado no ano.")
+        return pd.DataFrame()
+
+    # 2. Garante que as colunas de cálculo são números
+    cols_calc = ['valor_liquido_total', 'quantidade']
+    for col in cols_calc:
+        df_valido[col] = pd.to_numeric(df_valido[col], errors='coerce').fillna(0)
+
+    # 3. Agrupamento (Média Ponderada Anual)
+    # Agrupa por Código e pega a primeira descrição que encontrar
+    df_agrupado = df_valido.groupby('codigo', as_index=False).agg({
+        'descricao_item': 'first',
+        'valor_liquido_total': 'sum',
+        'quantidade': 'sum'
+    })
+
+    # Cálculo Ponderado: (Total Gasto no Ano) / (Total Comprado no Ano)
+    df_agrupado['preco_medio'] = df_agrupado['valor_liquido_total'] / df_agrupado['quantidade']
+    
+    # 4. Formatação Final (Padrão para a aba Ref_Compras)
+    df_final = df_agrupado.rename(columns={
+        'codigo': 'Código',
+        'descricao_item': 'Descrição',
+        'preco_medio': 'Preço Médio'
+    })
+    
+    # Seleciona apenas as colunas padrão e arredonda
+    df_final = df_final[['Código', 'Descrição', 'Preço Médio']]
+    df_final['Preço Médio'] = df_final['Preço Médio'].round(4)
+    
+    # Ordena pelo código para ficar organizado
+    df_final.sort_values(by='Código', inplace=True)
+    
+    print(f"Base de compras gerada com {len(df_final)} itens (Média Anual).")
+    return df_final
