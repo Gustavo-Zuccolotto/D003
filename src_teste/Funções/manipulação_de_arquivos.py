@@ -5,7 +5,7 @@ import gspread
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
-def _ler_aba_como_df(planilha, nome_aba):
+def ler_aba_como_df(planilha, nome_aba):
     """
     Lê uma aba do Google Sheets e retorna um DataFrame,
     garantindo que tudo seja lido como string inicialmente para preservar zeros.
@@ -100,7 +100,7 @@ def carregar_planilha_conversao(planilha):
     COL_FATOR_FINAL = "Para: Qtd."
 
     try:
-        df_conversao = _ler_aba_como_df(planilha, "Conversao")
+        df_conversao = ler_aba_como_df(planilha, "Conversao")
         
         # Validação simples
         if df_conversao.empty:
@@ -155,7 +155,7 @@ def carregar_dados_compras_ano_anterior(planilha, ano_anterior):
     nome_aba = "Ref_Compras" # Ou f"Compras_{ano_anterior}" se preferir dinâmico
     
     try:
-        dados_compras = _ler_aba_como_df(planilha, nome_aba)
+        dados_compras = ler_aba_como_df(planilha, nome_aba)
         dados_compras.columns = dados_compras.columns.str.strip()
         
         # Seleção e renomeação igual ao original
@@ -188,7 +188,7 @@ def carregar_inputs_manuais(planilha, ano):
     """
     try:
         # Carrega aba de Itens
-        inputs_itens = _ler_aba_como_df(planilha, "Inputs_Itens")
+        inputs_itens = ler_aba_como_df(planilha, "Inputs_Itens")
         inputs_itens.columns = inputs_itens.columns.str.strip()
         
         # Garante que codigo é string
@@ -202,7 +202,7 @@ def carregar_inputs_manuais(planilha, ano):
                 inputs_itens[col] = pd.to_numeric(inputs_itens[col].astype(str).str.replace(',', '.'), errors='coerce')
 
         # Carrega aba de Fixos
-        inputs_fixos = _ler_aba_como_df(planilha, "Inputs_Fixos")
+        inputs_fixos = ler_aba_como_df(planilha, "Inputs_Fixos")
         # Converte valores dos fixos para float
         for col in inputs_fixos.columns:
             inputs_fixos[col] = pd.to_numeric(inputs_fixos[col].astype(str).str.replace(',', '.'), errors='coerce')
@@ -219,7 +219,7 @@ def carregar_referencia_itens(planilha):
     Lê a aba 'Ref_Itens'.
     """
     try:
-        referencia = _ler_aba_como_df(planilha, "Ref_Itens")
+        referencia = ler_aba_como_df(planilha, "Ref_Itens")
         # Normaliza nomes das colunas para bater com a lógica antiga (remove caracteres especiais e lower)
         referencia.columns = referencia.columns.str.strip().str.lower().str.replace(r'[^a-z0-9_]', '', regex=True)
         return referencia
@@ -411,3 +411,30 @@ def gerar_base_compras_novo_ano(df_historico_ano: pd.DataFrame):
     
     print(f"Base de compras gerada com {len(df_final)} itens (Média Anual).")
     return df_final
+
+# --- Adicione no final de manipulação_de_arquivos.py ---
+
+def carregar_ref_compradores(planilha):
+    """
+    Lê a aba 'Ref_Compradores' do Google Sheets.
+    """
+    try:
+        df = ler_aba_como_df(planilha, "Ref_Compradores")
+        
+        # Se a aba não existir ou estiver vazia, cria um padrão para teste
+        if df.empty:
+            dados_teste = {
+                "Prefixo": ["10", "11", "12", "3", "80"],
+                "Categoria": ["Boina", "Óculos", "Geral", "Componentes", "Beneficiamento"],
+                "Comprador": ["Cleusa", "Renato", "Você", "Grazi", "Marcellius"]
+            }
+            df = pd.DataFrame(dados_teste)
+            
+        # Garante que o Prefixo é texto para comparar com o código
+        if 'Prefixo' in df.columns:
+            df['Prefixo'] = df['Prefixo'].astype(str).str.strip()
+            
+        return df
+    except Exception as e:
+        # Retorna dataframe vazio com as colunas certas para não quebrar o código
+        return pd.DataFrame(columns=["Prefixo", "Categoria", "Comprador"])

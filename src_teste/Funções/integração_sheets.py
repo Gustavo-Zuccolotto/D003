@@ -202,3 +202,21 @@ def salvar_indicadores_sheets(planilha, df_indicadores):
 
     except Exception as e:
         raise Exception(f"Erro ao salvar indicadores: {str(e)}")
+    
+
+def atualizar_aba_completa(planilha, nome_aba, df_novo):
+    """
+    Limpa a aba especificada e reescreve com os dados do DataFrame novo.
+    """
+    try:
+        worksheet = planilha.worksheet(nome_aba)
+        worksheet.clear()
+        
+        # Prepara os dados (Header + Valores)
+        #fillna('') garante que não vá 'NaN' para o sheets
+        dados_lista = [df_novo.columns.tolist()] + df_novo.fillna('').astype(str).values.tolist()
+        
+        worksheet.update(dados_lista)
+        return True
+    except Exception as e:
+        raise Exception(f"Erro ao atualizar a aba '{nome_aba}': {str(e)}")

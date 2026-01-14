@@ -677,3 +677,54 @@ def processar_loucas_refatorado(df_original: pd.DataFrame, dados_ref_loucas: pd.
     print("--- CONCLUÍDO: processar_loucas_refatorado ---")
     return df_processado[final_cols]
 # --- FIM DA MODIFICAÇÃO ---
+
+# --- Adicione no final de processamento_de_dados.py ---
+
+def enriquecer_com_compradores(df_resultado: pd.DataFrame, df_compradores: pd.DataFrame) -> pd.DataFrame:
+    """
+    Adiciona colunas 'Categoria' e 'Comprador' baseadas no prefixo do código.
+    """
+    print("[DEBUG] Iniciando enriquecimento de compradores...")
+    
+    if df_resultado.empty:
+        return df_resultado
+
+    # Cria as colunas padrão
+    df_resultado['categoria'] = 'Outros'
+    df_resultado['comprador'] = 'N/A'
+
+    if df_compradores.empty or 'Prefixo' not in df_compradores.columns:
+        return df_resultado
+
+    # Garante que estamos comparando texto com texto
+    df_resultado['codigo'] = df_resultado['codigo'].astype(str)
+    
+    # ⚠️ LÓGICA DE PRIORIDADE:
+    # Ordenamos os prefixos pelo tamanho (do maior para o menor).
+    # Isso garante que se tivermos regra para "110" e regra para "11", 
+    # a "110" será aplicada primeiro, mas a "11" vai sobrescrever as que sobraram?
+    # NÃO, queremos o contrário: aplicamos os curtos primeiro, e os longos (mais específicos) depois.
+    # Mas a forma mais segura é iterar e dar update.
+    
+    # Vamos ordenar por tamanho do prefixo (menor -> maior) para que os mais específicos (longos)
+    # sobrescrevam os genéricos no final, caso haja conflito.
+    # Ex: 11 = Renato, 110 = João. O código 11022 vai receber Renato, e depois João. Correto.
+    
+    # Cria coluna auxiliar de tamanho para ordenar
+    df_compradores['tam_prefixo'] = df_compradores['Prefixo'].str.len()
+    df_compradores = df_compradores.sort_values(by='tam_prefixo', ascending=True)
+
+    for _, row in df_compradores.iterrows():
+        prefixo = row['Prefixo']
+        cat = row['Categoria']
+        comp = row['Comprador']
+        
+        # Filtra quem começa com esse prefixo
+        mask = df_resultado['codigo'].str.startswith(prefixo, na=False)
+        
+        # Aplica os valores
+        if mask.any():
+            df_resultado.loc[mask, 'categoria'] = cat
+            df_resultado.loc[mask, 'comprador'] = comp
+            
+    return df_resultado
