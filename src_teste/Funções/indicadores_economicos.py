@@ -449,36 +449,90 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     return df_final_com_historico
 
 
+# --- Substitua em Funções/indicadores_economicos.py ---
+
+# --- Substitua em Funções/indicadores_economicos.py ---
+
 def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicadores: pd.DataFrame) -> pd.DataFrame:
-    print(f"=== ATUALIZANDO HISTÓRICO (LÓGICA CORRIGIDA) ===")
+    print(f"=== ATUALIZANDO HISTÓRICO (MODO TEXTO FORÇADO) ===")
     
     if df_novos_indicadores.empty:
         return df_historico.copy()
         
     df_mes_atual = df_novos_indicadores.iloc[[0]].copy()
     
+    # Validação básica
     if df_mes_atual.empty or pd.isna(df_mes_atual['Mês'].iloc[0]):
          return df_historico.copy()
-         
-    print(f"Adicionando/Atualizando dados para: {df_mes_atual['Mês'].iloc[0]}/{df_mes_atual['Ano'].iloc[0]}")
 
+    # Concatena histórico antigo com o novo mês
     if df_historico.empty:
-        return df_mes_atual
+        df_completo = df_mes_atual
+    else:
+        df_completo = pd.concat([df_historico, df_mes_atual], ignore_index=True)
+        # Remove duplicatas (mantém a versão mais recente do mês se houver repetido)
+        df_completo = df_completo.drop_duplicates(subset=["Ano", "Mês"], keep='last')
+    
+    # --- ORDENAÇÃO ---
+    meses_ordem = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6, 
+                   "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+    try:
+        if 'Mês' in df_completo.columns:
+            df_completo['mes_temp'] = df_completo['Mês'].map(lambda x: meses_ordem.get(str(x).lower().strip(), 0))
+            df_completo.sort_values(by=['Ano', 'mes_temp'], inplace=True)
+            df_completo.drop(columns=['mes_temp'], inplace=True)
+    except Exception as e:
+        print(f"Aviso na ordenação: {e}")
 
-    df_completo = pd.concat([df_historico, df_mes_atual], ignore_index=True)
-    df_completo = df_completo.drop_duplicates(subset=["Ano", "Mês"], keep='last')
-    
-    meses_ordem = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
-    "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
-    
-    df_completo['Mês'] = df_completo['Mês'].str.strip()
-    df_completo['mes_num'] = df_completo['Mês'].map(meses_ordem)
-    df_completo['Ano'] = pd.to_numeric(df_completo['Ano'], errors='coerce')
-    df_completo['mes_num'] = pd.to_numeric(df_completo['mes_num'], errors='coerce')
-    
-    df_completo = df_completo.dropna(subset=['Ano', 'mes_num'])
-    df_completo = df_completo.sort_values(by=["Ano", "mes_num"])
-    df_completo = df_completo.drop('mes_num', axis=1)
-    
-    print(f"✅ Histórico atualizado. Total: {len(df_completo)}")
+    # --- FORMATAÇÃO BLINDADA (TEXTO COM VÍRGULA) ---
+    # Colunas que NÃO devem ser mexidas (são texto ou data ou inteiro puro)
+    cols_ignorar = ['Ano', 'Mês', 'Data Consulta', 'Mês Ref. Anterior', 'Ano Ref. Anterior']
+
+    def forcar_formato_ptbr(valor):
+        """
+        Recebe qualquer coisa (float, string com ponto, string com vírgula)
+        e devolve UMA STRING com vírgula decimal.
+        """
+        if pd.isna(valor) or str(valor).strip() == '':
+            return ""
+        
+        val_str = str(valor).strip()
+        
+        # Se já tiver letra, é texto, devolve como está
+        if re.search(r'[a-zA-Z]', val_str): 
+            return val_str
+
+        try:
+            # 1. Tenta limpar para float Python
+            # Se for "2.500,00" (milhar ponto, decimal virgula) -> Tira ponto, troca virgula
+            # Se for "2500.00" (python) -> Mantém
+            # Se for "2,5" (texto simples) -> Troca virgula por ponto
+            
+            limpo = val_str
+            if ',' in limpo and '.' in limpo: # Caso misto: 1.000,00
+                limpo = limpo.replace('.', '').replace(',', '.')
+            elif ',' in limpo: # Caso BR simples: 2,5
+                limpo = limpo.replace(',', '.')
+            
+            val_float = float(limpo)
+            
+            # 2. Converte para string BR (vírgula)
+            # %.4f garante 4 casas decimais. rstrip remove zeros excessivos.
+            # Ex: 2.5 -> "2,5" | 0.005123 -> "0,0051"
+            # O replace('.', ',') final garante que vai virar texto pro Sheets
+            texto_formatado = f"{val_float:.10f}".rstrip('0').rstrip('.').replace('.', ',')
+            
+            return texto_formatado
+        except:
+            # Se der erro na conversão, devolve o original como texto
+            return str(valor)
+
+    # Aplica a formatação célula por célula nas colunas de valores
+    for col in df_completo.columns:
+        if col not in cols_ignorar:
+            df_completo[col] = df_completo[col].apply(forcar_formato_ptbr)
+            # Garante que o DataFrame final seja todo de String (Object)
+            df_completo[col] = df_completo[col].astype(str)
+
+    print(f"Histórico formatado e blindado. Linhas: {len(df_completo)}")
     return df_completo

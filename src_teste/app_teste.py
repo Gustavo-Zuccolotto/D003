@@ -214,18 +214,34 @@ def renderizar_configuracoes():
         except Exception as e:
             st.error(f"Erro ao carregar compras: {e}")
         
+    # ... (Dentro da função renderizar_configuracoes, vá até o final na tab6) ...
+
     with tab6:
-        st.write("Defina Categoria e Comprador por Prefixo do Código.")
-        st.info("O sistema verifica se o código **começa com** o prefixo informado.")
+        st.write("Defina Categoria e Comprador por **Código do Material** (Match Exato).")
+        st.info("O sistema compara o código do item processado com a coluna **Material** desta tabela.")
         try:
             df_comp = carregar_ref_compradores(planilha)
-            df_editado_comp = st.data_editor(df_comp, num_rows="dynamic", use_container_width=True, key="editor_compradores")
+            
+            # Configura editor para facilitar
+            df_editado_comp = st.data_editor(
+                df_comp, 
+                num_rows="dynamic", 
+                use_container_width=True, 
+                key="editor_compradores",
+                column_config={
+                    "Material": st.column_config.TextColumn("Código Material (ex: 100010...)"),
+                    "Categoria": st.column_config.TextColumn("Categoria"),
+                    "Comprador": st.column_config.TextColumn("Comprador")
+                }
+            )
             
             if st.button("💾 Salvar Ref_Compradores"):
                 atualizar_aba_completa(planilha, "Ref_Compradores", df_editado_comp)
                 st.success("Tabela de Compradores atualizada!")
         except Exception as e:
             st.error(f"Erro: {e}")
+
+# ... (Resto do arquivo permanece igual) ...
 
 # --- LÓGICA DE NAVEGAÇÃO ---
 

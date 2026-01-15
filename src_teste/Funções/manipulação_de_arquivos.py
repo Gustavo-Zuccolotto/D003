@@ -414,27 +414,40 @@ def gerar_base_compras_novo_ano(df_historico_ano: pd.DataFrame):
 
 # --- Adicione no final de manipulação_de_arquivos.py ---
 
+# ... (Mantenha o resto do arquivo igual, vá até o final e substitua esta função) ...
+
 def carregar_ref_compradores(planilha):
     """
     Lê a aba 'Ref_Compradores' do Google Sheets.
+    Esperado: Colunas [Material, Categoria, Comprador]
     """
     try:
         df = ler_aba_como_df(planilha, "Ref_Compradores")
         
-        # Se a aba não existir ou estiver vazia, cria um padrão para teste
+        # Se a aba não existir ou estiver vazia, cria um padrão para teste com a NOVA ESTRUTURA
         if df.empty:
             dados_teste = {
-                "Prefixo": ["10", "11", "12", "3", "80"],
-                "Categoria": ["Boina", "Óculos", "Geral", "Componentes", "Beneficiamento"],
-                "Comprador": ["Cleusa", "Renato", "Você", "Grazi", "Marcellius"]
+                "Material": ["10001001000", "10001002000", "10001011000"],
+                "Categoria": ["05-POLYMERS", "05-POLYMERS", "01-COMMODITIES"],
+                "Comprador": ["DM2", "DM2", "DM1"]
             }
             df = pd.DataFrame(dados_teste)
             
-        # Garante que o Prefixo é texto para comparar com o código
-        if 'Prefixo' in df.columns:
-            df['Prefixo'] = df['Prefixo'].astype(str).str.strip()
+        # Normalização CRÍTICA para bater com o processamento principal:
+        # 1. Garante string
+        # 2. Remove espaços
+        # 3. Remove caracteres não numéricos
+        # 4. Remove zeros à esquerda (lstrip '0')
+        if 'Material' in df.columns:
+            df['Material'] = (
+                df['Material']
+                .astype(str)
+                .str.strip()
+                .str.replace(r'\D+', '', regex=True)
+                .str.lstrip('0')
+            )
             
         return df
     except Exception as e:
         # Retorna dataframe vazio com as colunas certas para não quebrar o código
-        return pd.DataFrame(columns=["Prefixo", "Categoria", "Comprador"])
+        return pd.DataFrame(columns=["Material", "Categoria", "Comprador"])

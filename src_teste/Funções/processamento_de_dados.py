@@ -680,51 +680,57 @@ def processar_loucas_refatorado(df_original: pd.DataFrame, dados_ref_loucas: pd.
 
 # --- Adicione no final de processamento_de_dados.py ---
 
+# ... (Mantenha o resto do arquivo igual, vá até o final e substitua esta função) ...
+
 def enriquecer_com_compradores(df_resultado: pd.DataFrame, df_compradores: pd.DataFrame) -> pd.DataFrame:
     """
-    Adiciona colunas 'Categoria' e 'Comprador' baseadas no prefixo do código.
+    Adiciona colunas 'Categoria' e 'Comprador' fazendo match exato do código do Material.
     """
-    print("[DEBUG] Iniciando enriquecimento de compradores...")
+    print("[DEBUG] Iniciando enriquecimento de compradores (Match Exato)...")
     
     if df_resultado.empty:
         return df_resultado
 
-    # Cria as colunas padrão
-    df_resultado['categoria'] = 'Outros'
-    df_resultado['comprador'] = 'N/A'
+    # Remove colunas antigas se já existirem para evitar duplicidade no merge
+    if 'categoria' in df_resultado.columns: df_resultado.drop(columns=['categoria'], inplace=True)
+    if 'comprador' in df_resultado.columns: df_resultado.drop(columns=['comprador'], inplace=True)
 
-    if df_compradores.empty or 'Prefixo' not in df_compradores.columns:
+    if df_compradores.empty or 'Material' not in df_compradores.columns:
+        print("[AVISO] Tabela de compradores vazia ou sem coluna 'Material'.")
+        df_resultado['categoria'] = 'Outros'
+        df_resultado['comprador'] = 'N/A'
         return df_resultado
 
-    # Garante que estamos comparando texto com texto
-    df_resultado['codigo'] = df_resultado['codigo'].astype(str)
+    # Garante que as chaves de ligação sejam strings limpas
+    df_resultado['codigo'] = df_resultado['codigo'].astype(str).str.strip()
     
-    # ⚠️ LÓGICA DE PRIORIDADE:
-    # Ordenamos os prefixos pelo tamanho (do maior para o menor).
-    # Isso garante que se tivermos regra para "110" e regra para "11", 
-    # a "110" será aplicada primeiro, mas a "11" vai sobrescrever as que sobraram?
-    # NÃO, queremos o contrário: aplicamos os curtos primeiro, e os longos (mais específicos) depois.
-    # Mas a forma mais segura é iterar e dar update.
+    # Prepara a tabela de referência (seleciona só o necessário e renomeia para facilitar debug se quiser)
+    # A normalização de 'Material' (lstrip 0) já foi feita no carregamento do arquivo.
+    df_ref = df_compradores[['Material', 'Categoria', 'Comprador']].copy()
     
-    # Vamos ordenar por tamanho do prefixo (menor -> maior) para que os mais específicos (longos)
-    # sobrescrevam os genéricos no final, caso haja conflito.
-    # Ex: 11 = Renato, 110 = João. O código 11022 vai receber Renato, e depois João. Correto.
-    
-    # Cria coluna auxiliar de tamanho para ordenar
-    df_compradores['tam_prefixo'] = df_compradores['Prefixo'].str.len()
-    df_compradores = df_compradores.sort_values(by='tam_prefixo', ascending=True)
+    # Remove duplicatas de material na referência para não explodir linhas (pega o primeiro que achar)
+    df_ref = df_ref.drop_duplicates(subset=['Material'], keep='first')
 
-    for _, row in df_compradores.iterrows():
-        prefixo = row['Prefixo']
-        cat = row['Categoria']
-        comp = row['Comprador']
-        
-        # Filtra quem começa com esse prefixo
-        mask = df_resultado['codigo'].str.startswith(prefixo, na=False)
-        
-        # Aplica os valores
-        if mask.any():
-            df_resultado.loc[mask, 'categoria'] = cat
-            df_resultado.loc[mask, 'comprador'] = comp
-            
-    return df_resultado
+    # --- EXECUTA O MERGE (LEFT JOIN) ---
+    # df_resultado['codigo'] <---> df_ref['Material']
+    df_merged = pd.merge(
+        df_resultado,
+        df_ref,
+        left_on='codigo',
+        right_on='Material',
+        how='left'
+    )
+    
+    # Preenche vazios (quem não achou na tabela)
+    df_merged['Categoria'] = df_merged['Categoria'].fillna('Outros')
+    df_merged['Comprador'] = df_merged['Comprador'].fillna('N/A')
+    
+    # Renomeia para minúsculo para manter padrão do sistema (opcional, mas recomendado)
+    df_merged = df_merged.rename(columns={'Categoria': 'categoria', 'Comprador': 'comprador'})
+    
+    # Remove a coluna 'Material' que veio do merge (pois já temos 'codigo')
+    if 'Material' in df_merged.columns:
+        df_merged.drop(columns=['Material'], inplace=True)
+
+    print(f"[DEBUG] Enriquecimento concluído. Linhas: {len(df_merged)}")
+    return df_merged
