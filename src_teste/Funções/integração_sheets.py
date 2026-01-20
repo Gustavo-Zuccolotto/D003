@@ -5,6 +5,7 @@ import pandas as pd
 import numpy as np
 import time
 import traceback
+import re
 from dotenv import load_dotenv
 from oauth2client.service_account import ServiceAccountCredentials
 
@@ -57,25 +58,47 @@ def autenticar_google_sheets():
 
 def _formatar_apenas_novos(valor):
     """
-    Função DESTRUIDORA DE PONTOS.
-    Pega um float do Python (2.50) e transforma em Texto BR (2,50).
+    Formata números para o padrão Brasileiro (Vírgula como decimal).
     """
     if pd.isna(valor) or str(valor).strip() == "":
         return ""
     
     val_str = str(valor).strip()
     
-    # Se já parece texto formatado (tem vírgula e não tem ponto), devolve igual
     if ',' in val_str and '.' not in val_str:
         return val_str
 
     try:
-        # Se for float ou int ou string com ponto
         val_float = float(val_str)
-        # Formata com vírgula e 4 casas, remove zeros e ponto final
+        # Formata com vírgula
         return f"{val_float:.10f}".rstrip('0').rstrip('.').replace('.', ',')
     except:
         return val_str
+
+def _limpar_numero_sheets(valor):
+    """
+    Limpeza AGRESSIVA para ler dados do Sheets e converter para float Python.
+    Remove 'R$', espaços, e trata inverte ponto/vírgula.
+    """
+    if pd.isna(valor): return 0.0
+    s = str(valor).strip()
+    if not s: return 0.0
+    
+    # Remove símbolos de moeda e espaços
+    s = s.replace('R$', '').replace('%', '').strip()
+    
+    try:
+        # Se tiver vírgula e ponto (ex: 1.000,50) -> Tira ponto, troca virgula por ponto
+        if '.' in s and ',' in s:
+            s = s.replace('.', '').replace(',', '.')
+        # Se tiver só vírgula (ex: 1000,50) -> Troca por ponto
+        elif ',' in s:
+            s = s.replace(',', '.')
+        # Se tiver só ponto (ex: 1000.50) -> Mantém (padrão Python)
+        
+        return float(s)
+    except:
+        return 0.0
 
 def salvar_dados_sheets(planilha, modo, dados):
     """
@@ -87,7 +110,7 @@ def salvar_dados_sheets(planilha, modo, dados):
         if 'codigo' not in dados.columns or 'data' not in dados.columns:
             raise ValueError("Colunas 'data' e 'codigo' são obrigatórias.")
 
-        # --- 1. PREPARA OS DADOS NOVOS ---
+        # --- 1. PREPARA APENAS OS DADOS NOVOS ---
         df_novo = dados.copy()
         df_novo['data'] = pd.to_datetime(df_novo['data'])
         df_novo['Ano'] = df_novo['data'].dt.year
@@ -101,70 +124,65 @@ def salvar_dados_sheets(planilha, modo, dados):
         cols_auxiliares = ['Ano', 'Mês']
         header_final = [col for col in df_novo.columns if col not in cols_auxiliares]
         
-        # --- 2. FORMATA APENAS O NOVO (AQUI É O SEGREDO) ---
-        # Antes de misturar com o histórico, formatamos o novo para o padrão BR
+        # --- 2. FORMATA APENAS O NOVO ---
         for col in df_novo.columns:
-            if col not in ['Data', 'Material', 'Descrição', 'descricao_item', 'centro', 'comprador', 'categoria', 'Ano', 'Mês']:
+            if col not in ['Data', 'Material', 'Descrição', 'descricao_item', 'centro', 'comprador', 'categoria', 'Ano', 'Mês', 'tipo']:
                 df_novo[col] = df_novo[col].apply(_formatar_apenas_novos)
+            
             df_novo[col] = df_novo[col].astype(str)
 
         df_novo_limpo = df_novo.drop(columns=cols_auxiliares)
 
-        # --- 3. LÊ O HISTÓRICO (SEM TOCAR NELE) ---
+        # --- 3. LÊ O HISTÓRICO ---
         try:
             worksheet = planilha.worksheet(nome_aba)
-            # get_all_values retorna TUDO como STRING. Isso é perfeito, pois não corrompe o dado.
             todos_valores = worksheet.get_all_values()
         except gspread.exceptions.WorksheetNotFound:
             worksheet = planilha.add_worksheet(title=nome_aba, rows="1000", cols="30")
             todos_valores = []
 
+        dados_historico_mantidos = []
+        headers = []
+
         if todos_valores:
-            headers_sheets = todos_valores[0]
-            dados_sheets = todos_valores[1:]
-            existing_df = pd.DataFrame(dados_sheets, columns=headers_sheets)
-        else:
-            existing_df = pd.DataFrame(columns=header_final)
-
-        # --- 4. FILTRA E CONCATENA ---
-        df_historico_mantido = pd.DataFrame()
-        
-        if not existing_df.empty and 'Data' in existing_df.columns:
-            # Converte data só para filtrar, mas mantém o DF original intacto
-            datas_temp = pd.to_datetime(existing_df['Data'], errors='coerce')
-            filtro_remover = (datas_temp.dt.year == ano_atual) & (datas_temp.dt.month == mes_atual)
+            headers = todos_valores[0]
+            dados_brutos = todos_valores[1:]
             
-            # Aqui pegamos as linhas do existing_df ORIGINAL (que são strings puras do sheets)
-            # NÃO APLICAMOS NENHUMA FORMATAÇÃO NELE.
-            df_historico_mantido = existing_df[~filtro_remover].copy()
+            try:
+                idx_data = headers.index('Data')
+                str_mes_atual = f"{ano_atual}-{mes_atual:02d}"
+                
+                for linha in dados_brutos:
+                    # Filtra remove dados do mês atual para sobrescrever
+                    if len(linha) > idx_data and not linha[idx_data].startswith(str_mes_atual):
+                        dados_historico_mantidos.append(linha)
+                    elif len(linha) > idx_data and not linha[idx_data]:
+                        dados_historico_mantidos.append(linha)
+            except ValueError:
+                dados_historico_mantidos = dados_brutos
         else:
-            df_historico_mantido = existing_df
+            headers = header_final
 
-        # Garante alinhamento de colunas
-        df_final = pd.concat([df_historico_mantido, df_novo_limpo], ignore_index=True)
+        # --- 5. UNIFICAÇÃO ---
+        df_novo_limpo = df_novo_limpo.reindex(columns=headers)
+        dados_novos_lista = df_novo_limpo.fillna('').values.tolist()
         
-        # --- 5. ORDENAÇÃO (Opcional, mas precisa cuidado para não estragar data) ---
-        if 'Data' in df_final.columns:
-            # Cria coluna auxiliar para ordenar sem estragar a string original
-            df_final['_data_sort'] = pd.to_datetime(df_final['Data'], errors='coerce')
-            df_final.sort_values(by='_data_sort', inplace=True)
-            df_final.drop(columns=['_data_sort'], inplace=True)
-
+        dados_finais = [headers] + dados_historico_mantidos + dados_novos_lista
+        
         # --- 6. SALVA ---
         worksheet.clear()
-        dados_lista = [df_final.columns.tolist()] + df_final.fillna('').values.tolist()
-        worksheet.update(dados_lista, value_input_option='USER_ENTERED')
+        worksheet.update(dados_finais, value_input_option='USER_ENTERED')
         
-        # Formatação Visual (Moeda/Porcentagem) no Google Sheets
+        # Formatação Visual Opcional
         try:
             time.sleep(1)
-            num_rows = len(dados_lista)
+            num_rows = len(dados_finais)
             if num_rows > 1:
                 currency_fmt = {"numberFormat": {"type": "NUMBER", "pattern": "R$ #,##0.00"}}
                 cols_moeda = ['valor_liquido_total', 'preco_sem_imposto', 'ref_merc', 'preco_anterior', 'saving']
                 for col in cols_moeda:
-                    if col in df_final.columns:
-                        col_idx = df_final.columns.get_loc(col) + 1
+                    if col in headers:
+                        col_idx = headers.index(col) + 1
                         letra = _get_column_letter(col_idx)
                         worksheet.format(f"{letra}2:{letra}{num_rows}", currency_fmt)
         except:
@@ -178,23 +196,21 @@ def salvar_dados_sheets(planilha, modo, dados):
 
 def salvar_indicadores_sheets(planilha, df_indicadores):
     """
-    Salva indicadores preservando histórico.
+    Salva indicadores preservando histórico intacto.
     """
     try:
         nome_aba = 'Indicadores_Economicos'
         if df_indicadores.empty: return
 
-        # Prepara o NOVO (Formata aqui)
         linha_atual = df_indicadores.iloc[[0]].copy()
         
-        # Formata o novo
         cols_ignorar = ['Ano', 'Mês', 'Data Consulta', 'Mês Ref. Anterior']
         for col in linha_atual.columns:
             if col not in cols_ignorar:
                 linha_atual[col] = linha_atual[col].apply(_formatar_apenas_novos)
             linha_atual[col] = linha_atual[col].astype(str)
 
-        ano_ref = int(linha_atual['Ano'].iloc[0])
+        ano_ref = str(linha_atual['Ano'].iloc[0])
         mes_ref = str(linha_atual['Mês'].iloc[0])
 
         try:
@@ -204,39 +220,33 @@ def salvar_indicadores_sheets(planilha, df_indicadores):
             worksheet = planilha.add_worksheet(title=nome_aba, rows="1000", cols="20")
             todos_valores = []
 
+        dados_historico = []
+        headers = []
+
         if todos_valores:
             headers = todos_valores[0]
-            existing_df = pd.DataFrame(todos_valores[1:], columns=headers)
+            dados_brutos = todos_valores[1:]
+            
+            try:
+                idx_ano = headers.index('Ano')
+                idx_mes = headers.index('Mês')
+                
+                for linha in dados_brutos:
+                    l_ano = str(linha[idx_ano])
+                    l_mes = str(linha[idx_mes])
+                    if not (l_ano == ano_ref and l_mes == mes_ref):
+                         dados_historico.append(linha)
+            except:
+                 dados_historico = dados_brutos
         else:
-            existing_df = pd.DataFrame(columns=linha_atual.columns)
+            headers = linha_atual.columns.tolist()
 
-        # Filtra histórico (sem tocar nos valores)
-        df_mantido = pd.DataFrame()
-        if not existing_df.empty:
-            # Cria chave temporária só pra filtrar
-            existing_df['_chave'] = existing_df['Ano'].astype(str) + '-' + existing_df['Mês'].astype(str)
-            chave_atual = f"{ano_ref}-{mes_ref}"
-            df_mantido = existing_df[existing_df['_chave'] != chave_atual].copy()
-            df_mantido.drop(columns=['_chave'], inplace=True)
-        else:
-            df_mantido = existing_df
-
-        # Concatena
-        df_final = pd.concat([df_mantido, linha_atual], ignore_index=True)
+        linha_atual = linha_atual.reindex(columns=headers)
+        dados_novos = linha_atual.fillna('').values.tolist()
+        dados_finais = [headers] + dados_historico + dados_novos
         
-        # Ordena
-        meses_ordem = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6, 
-                       "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
-        try:
-            df_final['_mes_num'] = df_final['Mês'].map(lambda x: meses_ordem.get(str(x).lower(), 0))
-            df_final.sort_values(by=['Ano', '_mes_num'], inplace=True)
-            df_final.drop(columns=['_mes_num'], inplace=True)
-        except:
-            pass
-
         worksheet.clear()
-        dados_lista = [df_final.columns.tolist()] + df_final.fillna('').values.tolist()
-        worksheet.update(dados_lista, value_input_option='USER_ENTERED')
+        worksheet.update(dados_finais, value_input_option='USER_ENTERED')
         
         return True
 
@@ -245,8 +255,7 @@ def salvar_indicadores_sheets(planilha, df_indicadores):
 
 def atualizar_aba_completa(planilha, nome_aba, df_novo):
     """
-    Reescreve uma aba inteira (para tabelas auxiliares que não são histórico acumulado).
-    Aqui formatamos tudo pois é substituição total.
+    Substituição total segura.
     """
     try:
         try:
@@ -259,7 +268,6 @@ def atualizar_aba_completa(planilha, nome_aba, df_novo):
         if isinstance(df_save.index, pd.RangeIndex):
              df_save = df_save.reset_index(drop=True)
         
-        # Corrige headers duplicados/vazios
         novas_colunas = []
         colunas_existentes = {}
         for col in df_save.columns:
@@ -273,9 +281,8 @@ def atualizar_aba_completa(planilha, nome_aba, df_novo):
             novas_colunas.append(col_str)
         df_save.columns = novas_colunas
         
-        # Formata tudo (pois é aba de configuração/referência)
         for col in df_save.columns:
-            if 'codigo' not in col.lower() and 'material' not in col.lower() and 'descrição' not in col.lower():
+            if 'codigo' not in col.lower() and 'material' not in col.lower() and 'descrição' not in col.lower() and 'comprador' not in col.lower() and 'tipo' not in col.lower():
                 df_save[col] = df_save[col].apply(_formatar_apenas_novos)
             df_save[col] = df_save[col].astype(str)
 
@@ -286,4 +293,113 @@ def atualizar_aba_completa(planilha, nome_aba, df_novo):
         return True
 
     except Exception as e:
-        raise Exception(f"Erro ao atualizar aba {nome_aba}: {str(e)}")  
+        raise Exception(f"Erro ao atualizar aba {nome_aba}: {str(e)}")
+
+# --- FUNÇÃO PRINCIPAL: RESUMO ACUMULADO ---
+def gerar_resumo_anual_acumulado(planilha, ano_atual):
+    """
+    Lê a aba 'Historico_Saving_consolidado', converte tudo para número,
+    soma o acumulado do ano e recalcula as médias (preço/ref).
+    """
+    try:
+        nome_aba_origem = "Historico_Saving_consolidado"
+        nome_aba_destino = f"Resumo_Acumulado_{ano_atual}"
+        
+        print(f"[RESUMO] Lendo '{nome_aba_origem}' para gerar '{nome_aba_destino}'...")
+
+        # 1. Lê o Histórico Completo
+        try:
+            worksheet_origem = planilha.worksheet(nome_aba_origem)
+            todos_valores = worksheet_origem.get_all_values()
+            if not todos_valores: return
+            headers = todos_valores[0]
+            dados = todos_valores[1:]
+            df = pd.DataFrame(dados, columns=headers)
+        except gspread.exceptions.WorksheetNotFound:
+            print(f"Aba origem '{nome_aba_origem}' não encontrada.")
+            return
+
+        # 2. Filtra o Ano Atual
+        if 'Data' in df.columns:
+            df['Data_dt'] = pd.to_datetime(df['Data'], errors='coerce')
+            df['Ano_calc'] = df['Data_dt'].dt.year
+            df_ano = df[df['Ano_calc'].astype(str) == str(ano_atual)].copy()
+        elif 'Ano' in df.columns:
+            df_ano = df[df['Ano'].astype(str) == str(ano_atual)].copy()
+        else:
+            df_ano = df.copy()
+
+        if df_ano.empty:
+            print(f"Sem dados para o ano {ano_atual}.")
+            return
+
+        # 3. LIMPEZA NUMÉRICA ROBUSTA
+        # Aplica _limpar_numero_sheets em todas as colunas que serão somadas
+        cols_soma = ['saving', 'valor_liquido_total', 'quantidade']
+        
+        for col in cols_soma:
+            if col in df_ano.columns:
+                df_ano[col] = df_ano[col].apply(_limpar_numero_sheets)
+
+        # 4. AGRUPAMENTO (SOMA)
+        # Agrupa por Material (codigo), Centro e Tipo (se existir)
+        group_cols = []
+        if 'codigo' in df_ano.columns: group_cols.append('codigo')
+        elif 'Material' in df_ano.columns: group_cols.append('Material')
+        
+        if 'centro' in df_ano.columns: group_cols.append('centro')
+        if 'tipo' in df_ano.columns: group_cols.append('tipo')
+        
+        if not group_cols:
+            print("Erro: Não encontrei coluna 'codigo' ou 'Material' para agrupar.")
+            return
+
+        # Dicionário de Agregação
+        agg_dict = {c: 'sum' for c in cols_soma if c in df_ano.columns}
+        
+        # Para as outras colunas (Descrição, Comprador, etc), pega o PRIMEIRO valor
+        cols_texto = [c for c in df_ano.columns if c not in group_cols and c not in cols_soma and c not in ['Data', 'Data_dt', 'Ano_calc']]
+        for c in cols_texto:
+            agg_dict[c] = 'first'
+
+        # Executa o agrupamento
+        df_resumo = df_ano.groupby(group_cols, as_index=False).agg(agg_dict)
+
+        # 5. RECALCULO DE MÉDIAS E PERCENTUAIS (Para manter as mesmas colunas)
+        
+        # Preço Médio Anual (preco_sem_imposto) = Total Gasto / Total Qtd
+        if 'valor_liquido_total' in df_resumo.columns and 'quantidade' in df_resumo.columns:
+            df_resumo['preco_sem_imposto'] = np.where(
+                df_resumo['quantidade'] > 0,
+                df_resumo['valor_liquido_total'] / df_resumo['quantidade'],
+                0
+            )
+
+        # Ref. Mercado Anual (ref_merc)
+        # Se Saving = (Ref - Preço) * Qtd -> Ref = (Saving / Qtd) + Preço
+        if 'saving' in df_resumo.columns and 'quantidade' in df_resumo.columns and 'preco_sem_imposto' in df_resumo.columns:
+             df_resumo['ref_merc'] = np.where(
+                df_resumo['quantidade'] > 0,
+                (df_resumo['saving'] / df_resumo['quantidade']) + df_resumo['preco_sem_imposto'],
+                0
+            )
+
+        # Saving % Anual (saving_perc) = Total Saving / Total Gasto
+        if 'saving' in df_resumo.columns and 'valor_liquido_total' in df_resumo.columns:
+            df_resumo['saving_perc'] = np.where(
+                df_resumo['valor_liquido_total'] != 0,
+                (df_resumo['saving'] / df_resumo['valor_liquido_total']) * 100,
+                0
+            )
+            
+        # Define Data como o último dia do ano (apenas referência)
+        df_resumo['Data'] = f"{ano_atual}-12-31"
+
+        # 6. Salva (A função atualizar_aba_completa já formata para BR)
+        atualizar_aba_completa(planilha, nome_aba_destino, df_resumo)
+        
+        print(f"Resumo Anual atualizado com sucesso em '{nome_aba_destino}'.")
+
+    except Exception as e:
+        print(f"Erro ao gerar resumo: {str(e)}")
+        traceback.print_exc()

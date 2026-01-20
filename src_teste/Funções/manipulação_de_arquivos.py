@@ -451,3 +451,98 @@ def carregar_ref_compradores(planilha):
     except Exception as e:
         # Retorna dataframe vazio com as colunas certas para não quebrar o código
         return pd.DataFrame(columns=["Material", "Categoria", "Comprador"])
+    
+
+def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_anterior: pd.Series, inputs_fixos: pd.DataFrame) -> pd.DataFrame:
+    try:
+        pct_frete_aquisicao = inputs_fixos['frete_aquisicao_perc'].iloc[0]
+        pct_perda_fusao = inputs_fixos['perda_fusao_perc'].iloc[0]
+        premio_metal = inputs_fixos['premio_metal'].iloc[0]
+        acrescimo_mo_fixo = inputs_fixos['mo'].iloc[0] # O % que vai em cima da MO da tabela
+
+        tbf_estimada = ind_atual.get('TBF Estimada', 0.0)
+        df['preco_anterior'] = df['preco_anterior'].fillna(0)
+        df['mercado_perc'] = df['mercado_perc'].fillna(1.0) # Agora vindo dos meses como multiplicador
+        df['numero_dias'] = df['numero_dias'].fillna(30)
+        
+        condicao_tem_mp = df['principaismp'].notna() & (df['principaismp'] != "")
+        
+        # 1. Cálculos de MP
+        mp_atual = calcular_mp_vetorizado(df, ind_atual, premio_metal)
+        mp_anterior = calcular_mp_vetorizado(df, ind_anterior, premio_metal) 
+        
+        # 2. NOVA LÓGICA MDO: (Valor da Tabela MO TM) * (1 + % Fixos)
+        df['mo_base_tm'] = df['mo_base_tm'].fillna(0.0)
+        mdo_final = df['mo_base_tm'] * (1 + acrescimo_mo_fixo)
+        
+        # 3. Outros componentes
+        frete = mp_anterior * pct_frete_aquisicao 
+        perda_fusao_valor = mp_anterior * pct_perda_fusao
+        
+        tbf_decimal = tbf_estimada / 100 if pd.notna(tbf_estimada) else 0.0
+        fator_tempo = df['numero_dias'] / 30.0
+        taxa_composta = (1 + tbf_decimal) ** fator_tempo - 1
+        taxa_financeira_valor = (mp_anterior + perda_fusao_valor + mdo_final) * taxa_composta
+        
+        # 4. Ref Merc Final
+        ref_merc_com_mp = (mp_atual + frete + taxa_financeira_valor + mdo_final + perda_fusao_valor) * df['mercado_perc']
+        
+        # --- DEBUG VISUAL PARA O ITEM ESPECÍFICO ---
+        item_debug = '10001024000'
+        if item_debug in df['codigo'].values:
+            idx = df[df['codigo'] == item_debug].index[0]
+            with st.expander(f"🔍 DEBUG DETALHADO: Cálculo Ref. Merc - Item {item_debug}", expanded=True):
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    st.write("**Composição do Custo (R$/kg):**")
+                    st.write(f"- MP Atual (LME): R$ {mp_atual[idx]:.4f}")
+                    st.write(f"- Frete ({pct_frete_aquisicao*100:.2f}%): R$ {frete[idx]:.4f}")
+                    st.write(f"- Perda Fusão ({pct_perda_fusao*100:.2f}%): R$ {perda_fusao_valor[idx]:.4f}")
+                    st.write(f"- MDO Final: R$ {mdo_final[idx]:.4f} *(Base {df['mo_base_tm'][idx]:.2f} + {acrescimo_mo_fixo*100:.1f}%)*")
+                    st.write(f"- Taxa Financ. ({tbf_estimada}%): R$ {taxa_financeira_valor[idx]:.4f}")
+                with col_b:
+                    st.write("**Ajuste e Resultado:**")
+                    st.write(f"- Soma das Parcelas: R$ {(mp_atual[idx] + frete[idx] + taxa_financeira_valor[idx] + mdo_final[idx] + perda_fusao_valor[idx]):.4f}")
+                    st.write(f"- Multiplicador Mercado: {df['mercado_perc'][idx]:.4f}")
+                    st.info(f"**REF. MERCADO FINAL: R$ {ref_merc_com_mp[idx]:.4f}**")
+
+        # Fallback para itens sem MP
+        variacao_map = {idx.replace('Variação ', ''): val for idx, val in ind_atual.items() if isinstance(idx, str) and idx.startswith('Variação ') and pd.notna(val)} 
+        variacao_aplicada = df['indexador'].map(variacao_map).fillna(0)
+        ref_merc_sem_mp = df['preco_anterior'] * (1 + variacao_aplicada)
+
+        df['ref_merc'] = np.where(condicao_tem_mp, ref_merc_com_mp, ref_merc_sem_mp)
+        return df
+    except Exception as e:
+        raise e
+    
+def carregar_mo_tm(planilha):
+    """
+    Lê a aba 'MO TM' e extrai o Material (coluna 4) e a MO (coluna 8).
+    """
+    try:
+        df = ler_aba_como_df(planilha, "MO TM")
+        if df.empty:
+            return pd.DataFrame(columns=['codigo', 'mo_base_tm'])
+        
+        # Localiza o cabeçalho real (geralmente linha 5)
+        # Vamos assumir que os dados começam após a palavra 'Item' na primeira coluna
+        df.columns = df.iloc[4] # Seta cabeçalho pela linha 5
+        df = df[5:].copy() # Dados começam da linha 6 em diante
+        
+        # Filtra apenas as colunas Material e MO
+        # Usamos o índice das colunas caso os nomes variem: Material(3), MO(7) - base 0
+        df = df.iloc[:, [3, 7]] 
+        df.columns = ['codigo', 'mo_base_tm']
+        
+        # Limpeza Crítica
+        df['codigo'] = df['codigo'].astype(str).str.strip().str.replace(r'\D+', '', regex=True).str.lstrip('0')
+        
+        # Limpa o valor da MO (tira R$, troca vírgula por ponto)
+        df['mo_base_tm'] = df['mo_base_tm'].astype(str).str.replace('R$', '', regex=False).str.replace('.', '', regex=False).str.replace(',', '.', regex=False).str.strip()
+        df['mo_base_tm'] = pd.to_numeric(df['mo_base_tm'], errors='coerce').fillna(0.0)
+        
+        return df.drop_duplicates(subset=['codigo'])
+    except Exception as e:
+        print(f"Aviso: Não foi possível processar MO TM ({e}). Usando MDO zero.")
+        return pd.DataFrame(columns=['codigo', 'mo_base_tm'])

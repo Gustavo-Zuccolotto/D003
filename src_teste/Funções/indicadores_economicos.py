@@ -224,21 +224,33 @@ def buscar_selic(mes: int, ano: int):
             return None, None
         
         df = pd.DataFrame(response.json()['conteudo'])
+        # Converte as colunas de data para datetime com fuso horário
         df['DataInicioVigencia'] = pd.to_datetime(df['DataInicioVigencia']).dt.tz_convert(timezone.utc)
         df['DataFimVigencia'] = pd.to_datetime(df['DataFimVigencia']).dt.tz_convert(timezone.utc)
         
+        # --- CORREÇÃO AQUI: Define o horário para o FINAL do dia (23:59:59) ---
         ultimo_dia = monthrange(ano, mes)[1]
-        data_fim_mes = datetime(ano, mes, ultimo_dia, tzinfo=timezone.utc)
+        data_fim_mes = datetime(ano, mes, ultimo_dia, 23, 59, 59, tzinfo=timezone.utc)
+        # ----------------------------------------------------------------------
         
+        # Filtra: Vigência começou ANTES do fim do mês E (não acabou OU acabou DEPOIS do fim do mês)
         filtro = ((df['DataInicioVigencia'] <= data_fim_mes) &
-        (df['DataFimVigencia'].isna() | (data_fim_mes <= df['DataFimVigencia'])))
+                  (df['DataFimVigencia'].isna() | (data_fim_mes <= df['DataFimVigencia'])))
         
         resultado = df[filtro]
+        
         if not resultado.empty:
+            # Pega a última taxa válida encontrada (caso haja sobreposição estranha)
+            resultado = resultado.sort_values(by='DataInicioVigencia', ascending=False)
             meta_selic = float(resultado.iloc[0]['MetaSelic'])
+            
+            # Cálculo da TBF Estimada
             tbf = (((1 + meta_selic/100) ** (1/12)) - 1) * 1.3 
-            return round(meta_selic, 2), round(tbf * 100, 2) 
+            return round(meta_selic, 2), round(tbf * 100, 2)
+            
+        print(f"[AVISO] Selic não encontrada para {mes}/{ano}")
         return None, None
+
     except Exception as e:
         print(f"Erro ao buscar Selic: {e}")
         return None, None

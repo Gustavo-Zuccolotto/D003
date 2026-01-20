@@ -1,4 +1,5 @@
 import streamlit as st
+import numpy as np
 import pandas as pd
 from datetime import datetime
 from pathlib import Path
@@ -7,8 +8,8 @@ import gspread
 from openpyxl import load_workbook
 import locale
 from Funções.integração_sheets import atualizar_aba_completa
-from Funções.manipulação_de_arquivos import ler_aba_como_df # Lembrar de renomear no arquivo original
-from Funções.manipulação_de_arquivos import ( carregar_ref_compradores)
+from Funções.manipulação_de_arquivos import ler_aba_como_df
+from Funções.manipulação_de_arquivos import (carregar_ref_compradores)
 from Funções.processamento_de_dados import (enriquecer_com_compradores)
 
 # --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
@@ -20,7 +21,7 @@ from Funções.manipulação_de_arquivos import (
     carregar_dados, carregar_inputs_manuais, carregar_referencia_itens, 
     carregar_dados_compras_ano_anterior, carregar_historico_indicadores, 
     salvar_relatorio_excel_completo, carregar_planilha_conversao,
-    atualizar_historico_global
+    atualizar_historico_global, carregar_mo_tm
 )
 from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
 from Funções.historico import carregar_historico_saving, ultimo_periodo
@@ -43,6 +44,7 @@ LOGO_DOCOL = "https://i.postimg.cc/8kXpy7rM/logo-docol.png"
 LOGO_NEO = "https://i.postimg.cc/jjqqgPv6/logo-neo.png"
 
 # Inicializa variaveis de sessão
+
 if 'resultado' not in st.session_state:
     st.session_state.resultado = pd.DataFrame()
 
@@ -71,18 +73,12 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# O Título foi movido para dentro do bloco else para não aparecer na Configuração
-
 if 'pagina_atual' not in st.session_state:
     st.session_state.pagina_atual = 'home'
 
 # --- FUNÇÃO DA TELA DE CONFIGURAÇÕES ---
-# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES ---
-# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES ---
 def renderizar_configuracoes():
-    # --- 🔗 COLOQUE O LINK DA SUA PLANILHA AQUI ---
     URL_PLANILHA = "https://docs.google.com/spreadsheets/d/1B6FXiMB_AF5gQ8rfzBpmY7EJApcORLV3jzMraaoK4MI/edit?gid=28127707#gid=28127707" 
-    # ----------------------------------------------
 
     st.markdown("## ⚙️ Painel de Edição de Dados (Google Sheets)")
     
@@ -96,7 +92,6 @@ def renderizar_configuracoes():
 
     st.write("---") 
 
-    # ADICIONADA A NOVA ABA "Ref. Compras" NA LISTA
     tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["Inputs Fixos", "Ref. Itens", "Conversão", "Inputs Itens", "Ref. Compras", "Ref. Compradores"])
 
     # --- ABA 1: INPUTS FIXOS ---
@@ -171,29 +166,23 @@ def renderizar_configuracoes():
         except Exception as e:
             st.error(f"Erro: {e}")
 
-    # --- ABA 5: REF COMPRAS (NOVA LÓGICA DE ANO) ---
+    # --- ABA 5: REF COMPRAS ---
     with tab5:
-        # 1. Determina qual aba abrir
         ano_atual = datetime.now().year
-        nome_aba_atual = f"Compras_{ano_atual}"      # Ex: Compras_2025
-        nome_aba_anterior = f"Compras_{ano_atual-1}" # Ex: Compras_2024
+        nome_aba_atual = f"Compras_{ano_atual}"
+        nome_aba_anterior = f"Compras_{ano_atual-1}"
         
-        aba_selecionada = nome_aba_anterior # Padrão: Ano anterior
+        aba_selecionada = nome_aba_anterior 
 
         try:
-            # Pega lista de todas as abas no Sheets para conferir se a atual existe
             todas_abas = [ws.title for ws in planilha.worksheets()]
-            
             if nome_aba_atual in todas_abas:
                 aba_selecionada = nome_aba_atual
                 st.success(f"📅 Detectamos a tabela do ano atual: **{aba_selecionada}**. Editando ela.")
             else:
                 st.info(f"ℹ️ Tabela '{nome_aba_atual}' não encontrada. Editando referência do ano anterior: **{aba_selecionada}**.")
 
-            # 2. Carrega e Edita
             df_compras = ler_aba_como_df(planilha, aba_selecionada)
-            
-            # Ajuste visual: Formata preço se existir
             if 'Preço Médio' in df_compras.columns:
                  df_compras['Preço Médio'] = pd.to_numeric(df_compras['Preço Médio'].astype(str).str.replace(',', '.'), errors='coerce')
 
@@ -214,15 +203,13 @@ def renderizar_configuracoes():
         except Exception as e:
             st.error(f"Erro ao carregar compras: {e}")
         
-    # ... (Dentro da função renderizar_configuracoes, vá até o final na tab6) ...
-
+    # --- ABA 6: REF COMPRADORES ---
     with tab6:
         st.write("Defina Categoria e Comprador por **Código do Material** (Match Exato).")
         st.info("O sistema compara o código do item processado com a coluna **Material** desta tabela.")
         try:
             df_comp = carregar_ref_compradores(planilha)
             
-            # Configura editor para facilitar
             df_editado_comp = st.data_editor(
                 df_comp, 
                 num_rows="dynamic", 
@@ -241,16 +228,12 @@ def renderizar_configuracoes():
         except Exception as e:
             st.error(f"Erro: {e}")
 
-# ... (Resto do arquivo permanece igual) ...
-
 # --- LÓGICA DE NAVEGAÇÃO ---
 
 if st.session_state.pagina_atual == 'config':
     renderizar_configuracoes()
 else:
-    # --- AQUI COMEÇA A SUA TELA PRINCIPAL (HOME) ---
-    
-    # --- CABEÇALHO COM TÍTULO E BOTÃO NA DIREITA ---
+    # --- TELA HOME ---
     col_titulo, col_botao = st.columns([0.85, 0.15])
 
     with col_titulo:
@@ -263,7 +246,6 @@ else:
             st.session_state.pagina_atual = 'config'
             st.rerun()
 
-    # --- INPUTS DO USUÁRIO ---
     with st.container(border=True):
         col_data1, col_data2 = st.columns(2)
         with col_data1:
@@ -273,18 +255,11 @@ else:
         
         st.info("ℹ️ As tabelas de Conversão, Inputs Manuais e Referências serão carregadas automaticamente do Google Sheets.")
         
-        # Manteve apenas o arquivo que muda todo mês
         main_file = st.file_uploader("📤 Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])
 
-    # --- PROCESSAMENTO PRINCIPAL ---
-    # --- PROCESSAMENTO PRINCIPAL ---
-    # Nota: removemos 'arquivo_conversao' da condição do if
     if main_file: 
         try:
-            # Carrega o relatório mensal (Upload Manual)
             dados_principais = carregar_dados(main_file)
-            
-            # Carrega Conversão direto do Sheets (passando o objeto planilha)
             with st.spinner("Carregando tabela de conversão do Google Sheets..."):
                 mapa_conversao = carregar_planilha_conversao(planilha)
 
@@ -296,7 +271,6 @@ else:
         centros_sel = st.multiselect("Selecione os centros para processamento:", centros, default=centros)
 
         if st.button("▶️ Processar Tudo (Consolidado)", type="primary", use_container_width=True):
-            # ... (código de filtro de centros mantém igual) ...
             dados_filtrados = dados_principais[dados_principais['Centro'].isin(centros_sel)].copy()
             if dados_filtrados.empty:
                 st.warning("Nenhum dado encontrado para os centros selecionados.")
@@ -304,16 +278,16 @@ else:
 
             try:
                 with st.spinner("Conectando ao Sheets e baixando inputs..."):
-                    # --- AQUI ESTÁ A MUDANÇA CRÍTICA ---
-                    # Passamos 'planilha' em vez de caminhos de arquivo
+                    # 1. Carregamento de TODAS as tabelas necessárias
                     inputs_fixos, inputs_itens = carregar_inputs_manuais(planilha, ano_input)
+                    df_mo_tm = carregar_mo_tm(planilha)
                     compras_ano_anterior = carregar_dados_compras_ano_anterior(planilha, ano_input - 1)
-                    referencia_itens = carregar_referencia_itens(planilha) # Ref_Itens agora vem do Sheets
-                    tabela_compradores = carregar_ref_compradores(planilha)
-                    # -----------------------------------
+                    referencia_itens = carregar_referencia_itens(planilha)
+                    
+                    # --- CORREÇÃO 1: Carregar a tabela de compradores aqui ---
+                    tabela_compradores = carregar_ref_compradores(planilha) 
 
                     df_indicadores = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
-                    # ... resto do código continua igual ...
                     if df_indicadores.empty:
                         raise ValueError("Não foi possível coletar os indicadores econômicos.")
                     st.session_state.df_indicadores = df_indicadores
@@ -322,12 +296,9 @@ else:
                     if msg_aviso:
                         st.warning(msg_aviso)
 
-                    
-
                 with st.spinner("Calculando Saving de Itens e Louças..."):
                     start_time = time.time()
                     
-                    # --- 1. PROCESSAMENTO DE ITENS ---
                     resultado_itens = processar_itens_refatorado(
                         df_original=dados_filtrados,
                         df_indicadores=df_indicadores,
@@ -337,14 +308,13 @@ else:
                         compras_itens=compras_ano_anterior,
                         mes_input=mes_input_nome,
                         ano_input=ano_input,
-                        df_conversao=mapa_conversao
+                        df_conversao=mapa_conversao,
+                        df_mo_tm=df_mo_tm
                     )
                     
-                    # TAGGEAMENTO DE TIPO (ITENS)
                     if not resultado_itens.empty:
-                        resultado_itens['tipo'] = 'Itens' # Nova coluna
+                        resultado_itens['tipo'] = 'Itens'
 
-                    # --- 2. PROCESSAMENTO DE LOUÇAS ---
                     resultado_loucas = processar_loucas_refatorado(
                         df_original=dados_filtrados,
                         dados_ref_loucas=compras_ano_anterior,
@@ -352,18 +322,18 @@ else:
                         df_conversao=mapa_conversao
                     )
 
-                    # TAGGEAMENTO DE TIPO (LOUÇAS)
                     if not resultado_loucas.empty:
-                        resultado_loucas['tipo'] = 'Louças' # Nova coluna
+                        resultado_loucas['tipo'] = 'Louças'
 
-                    # --- 3. CONSOLIDAÇÃO ---
                     if resultado_itens.empty and resultado_loucas.empty:
                         st.warning("Nenhum dado gerado.")
                         st.session_state.resultado = pd.DataFrame()
                     else:
-                        # Concatena mantendo a coluna 'tipo'
                         resultado_final = pd.concat([resultado_itens, resultado_loucas], ignore_index=True)
+                        
+                        # --- CORREÇÃO 2 e 3: Usar a variável correta e remover parêntese extra ---
                         resultado_final = enriquecer_com_compradores(resultado_final, tabela_compradores)
+                        
                         st.session_state.resultado = resultado_final
                     
                     end_time = time.time()
@@ -373,11 +343,8 @@ else:
                 st.error(f"Ocorreu um erro durante o processamento.")
                 st.exception(e)
 
-    # --- 4. EXIBIÇÃO DOS RESULTADOS ---
     if not st.session_state.resultado.empty:
         resultado_df = st.session_state.resultado
-
-        # Filtro visual apenas
         resultado_filtrado = resultado_df[resultado_df['centro'].isin(centros_sel)]
 
         if not resultado_filtrado.empty:
@@ -394,10 +361,11 @@ else:
 
         st.write("### Resultados Detalhados (Consolidado)")
         
-        # Configuração de colunas: Adicionado 'tipo'
         column_config = {
-            "tipo": st.column_config.TextColumn("Categoria (Tipo)"), # Coluna nova
+            "tipo": st.column_config.TextColumn("Categoria (Tipo)"),
             "centro": st.column_config.TextColumn("Centro"),
+            "fornecedor": st.column_config.TextColumn("Fornecedor"),
+            "uf": st.column_config.TextColumn("UF"),
             "valor_liquido_total": st.column_config.NumberColumn("Valor Líquido", format="R$ %.2f"),
             "preco_sem_imposto": st.column_config.NumberColumn("Preço S/ Imp", format="R$ %.2f"),
             "preco_anterior": st.column_config.NumberColumn("Preço Ant.", format="R$ %.2f"),
@@ -406,7 +374,6 @@ else:
             "saving_perc": st.column_config.NumberColumn("Saving %", format="%.2f%%"),
         }
         
-        # Reorganiza colunas para 'tipo' e 'centro' ficarem no começo
         cols_order = ['data', 'tipo', 'centro', 'codigo', 'descricao_item', 'quantidade', 'valor_liquido_total', 'saving', 'saving_perc']
         cols_existentes = [c for c in cols_order if c in resultado_filtrado.columns]
         cols_restantes = [c for c in resultado_filtrado.columns if c not in cols_existentes]
@@ -418,7 +385,7 @@ else:
         col1, col2, col3 = st.columns(3)
         placeholder_mensagens = st.empty()
 
-        # --- BOTÃO SALVAR LOCAL (UNIFICADO) ---
+        # --- BOTÃO SALVAR LOCAL ---
         with col1:
             if criar_botao_padrao("Salvar Excel (Único)", "📄", "local_button"):
                 try:
@@ -431,7 +398,6 @@ else:
                         df_indicadores_atuais = st.session_state.df_indicadores
                         historico_atualizado = atualizar_historico_indicadores(historico_antigo, df_indicadores_atuais)
 
-                        # Salva TUDO em uma única aba (incluindo a coluna 'tipo')
                         salvar_relatorio_excel_completo(
                             caminho_arquivo=caminho_arquivo_ano,
                             df_resultado_mes=st.session_state.resultado,
@@ -439,7 +405,6 @@ else:
                             df_historico_indicadores=historico_atualizado
                         )
                         
-                        # Atualiza Histórico Global
                         df_historico_global = atualizar_historico_global(st.session_state.resultado, "consolidado")
                         
                         nome_arquivo_global = f"Historico_Geral.xlsx"
@@ -447,7 +412,6 @@ else:
                         
                         placeholder_mensagens.success(f"Arquivo salvo: '{nome_arquivo_ano}'")
 
-                        # Geração do PDF
                         if not df_historico_global.empty:
                             periodo_max = ultimo_periodo(df_historico_global)
                             kpis = kpis_consolidados(df_historico_global, periodo_max)
@@ -483,81 +447,58 @@ else:
                     placeholder_mensagens.error(f"Erro ao salvar: {e}")
                     st.exception(e)
 
-        # --- BOTÃO SALVAR SHEETS (ABA ÚNICA) ---
-        # --- BOTÃO SALVAR SHEETS (COM GERAÇÃO AUTOMÁTICA DE COMPRAS EM DEZEMBRO) ---
+        # --- BOTÃO SALVAR SHEETS (MODIFICADO COM RESUMO ACUMULADO) ---
+        # --- DENTRO DO BOTÃO SALVAR SHEETS ---
         with col2:
-            if criar_botao_padrao("Salvar no Sheets (Aba Única)", "☁️", "sheets_button"):
+            if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
                 try:
-                    with st.spinner("Enviando tabela consolidada para o Google Sheets..."):
-                        df_total = st.session_state.resultado
+                    with st.spinner("Enviando dados para Saving_consolidado e Saving_por_Item..."):
+                        # 1. Cópia detalhada (Para a aba Saving_consolidado)
+                        df_envio_detalhado = st.session_state.resultado.copy()
+
+                        # --- CORREÇÃO: CRIA A ABA AGRUPADA INCLUINDO A DATA ---
+                        # Agrupa ignorando Centro, UF e Fornecedor, mas MANTÉM A DATA
+                        df_por_item = df_envio_detalhado.groupby(['data', 'codigo', 'descricao_item', 'tipo'], as_index=False).agg({
+                            'quantidade': 'sum',
+                            'valor_liquido_total': 'sum',
+                            'saving': 'sum'
+                        })
                         
-                        # 1. Salva o Saving do Mês Atual (Rotina Padrão)
-                        if not df_total.empty:
-                            salvar_dados_sheets(planilha, 'saving_consolidado', df_total)
+                        # Recalcula o % para o totalizado
+                        df_por_item['saving_perc'] = (df_por_item['saving'] / df_por_item['valor_liquido_total'].replace(0, np.nan)) * 100
 
-                        # 2. Salva Indicadores (Rotina Padrão)
-                        df_ind = getattr(st.session_state, 'df_indicadores', None)
-                        if df_ind is not None and not df_ind.empty:
-                            salvar_indicadores_sheets(planilha, df_ind)
-
-                        # --- NOVA ROTINA: GERAÇÃO DE COMPRAS (SÓ EM DEZEMBRO) ---
-                        if mes_input_nome == "Dezembro":
-                            st.info(f" Fechamento de Dezembro detectado: Calculando Média Ponderada de {ano_input}...")
+                        # 3. AJUSTE PARA O BI (Decimal 0.1879) nas duas tabelas
+                        for df in [df_envio_detalhado, df_por_item]:
+                            if 'saving_perc' in df.columns:
+                                df['saving_perc'] = pd.to_numeric(df['saving_perc'], errors='coerce').fillna(0) / 100
                             
-                            # --- CORREÇÃO AQUI ---
-                            # Importamos cada função do seu respectivo arquivo correto
-                            from Funções.manipulação_de_arquivos import gerar_base_compras_novo_ano
-                            from Funções.historico import carregar_historico_saving 
-                            # ---------------------
-                            
-                            # Carrega o histórico completo (que contém todos os meses do ano)
-                            arquivo_hist = st.session_state.get('arquivo_salvo')
-                            if not arquivo_hist or not Path(arquivo_hist).exists():
-                                arquivo_hist = Path("Historico_Global_Consolidado.xlsx")
+                            # Limpeza de formatos para o Sheets não dar erro
+                            df.replace([np.inf, -np.inf], np.nan, inplace=True)
+                            df.fillna(0, inplace=True)
 
-                            if Path(arquivo_hist).exists():
-                                df_anual = carregar_historico_saving(arquivo_hist)
-                                
-                                if not df_anual.empty and 'data' in df_anual.columns:
-                                    # Filtra APENAS o ano que está sendo processado
-                                    df_anual['data'] = pd.to_datetime(df_anual['data'])
-                                    df_anual_filtrado = df_anual[df_anual['data'].dt.year == ano_input]
-                                    
-                                    # Gera a base (Média Ponderada do Ano Inteiro)
-                                    df_compras_prox_ano = gerar_base_compras_novo_ano(df_anual_filtrado)
-                                    
-                                    if not df_compras_prox_ano.empty:
-                                        nome_aba_nova = f"Compras_{ano_input}"
-                                        
-                                        try:
-                                            try:
-                                                ws_compras = planilha.worksheet(nome_aba_nova)
-                                                ws_compras.clear()
-                                            except:
-                                                ws_compras = planilha.add_worksheet(title=nome_aba_nova, rows="2000", cols="10")
-                                            
-                                            ws_compras.update([df_compras_prox_ano.columns.values.tolist()] + df_compras_prox_ano.fillna('').values.tolist())
-                                            
-                                            st.success(f"✅ Base '{nome_aba_nova}' criada com sucesso! (Média ponderada do ano inteiro)")
-                                            st.balloons()
-                                            
-                                        except Exception as e_sheet:
-                                            st.error(f"Erro ao criar aba '{nome_aba_nova}' no Sheets: {e_sheet}")
-                                    else:
-                                        st.warning(f"Não foi possível gerar a base de compras: Nenhum dado válido encontrado em {ano_input}.")
-                                else:
-                                    st.warning("Histórico anual vazio ou sem coluna de data.")
-                            else:
-                                st.warning(f"Arquivo de histórico ({arquivo_hist}) não encontrado para gerar a base anual.")
-                        # -----------------------------------------------------------
-
-                        st.success("Google Sheets atualizado! Aba: 'saving_consolidado'")
+                        # 4. SALVAMENTO NAS DUAS ABAS
+                        # Aba 1: Detalhada (com UF, Fornecedor, Centro)
+                        sucesso_detalhe = salvar_dados_sheets(planilha, 'Saving_consolidado', df_envio_detalhado)
+                        
+                        # Aba 2: POR ITEM (Agrupada apenas por Código e Data)
+                        sucesso_item = salvar_dados_sheets(planilha, 'Saving_por_Item', df_por_item)
+                        
+                        sucesso_ind = False
+                        if 'df_indicadores' in st.session_state and not st.session_state.df_indicadores.empty:
+                            # Esta função deve saber lidar com a aba "Histórico_Indicadores" ou similar
+                            # Se 'salvar_indicadores_sheets' apenas adicionar linhas, ótimo.
+                            # Se ela espera um DF acumulado, a lógica pode variar, mas a chamada é essa:
+                            sucesso_ind = salvar_indicadores_sheets(planilha, st.session_state.df_indicadores)
+                        else:
+                            st.warning("Indicadores não encontrados na sessão para salvar.")
+                        
+                        if sucesso_detalhe and sucesso_item:
+                            st.success("✅ Sucesso! Abas 'Saving_consolidado' e 'Saving_por_Item' atualizadas.")
+                            if sucesso_ind:
+                                st.success(" Indicadores também foram salvos!")
                             
                 except Exception as e:
-                    st.error(f"Erro ao salvar no Google Sheets: {e}")
-
-        # Dashboard
-        nome_arquivo_global_padrao = "Historico_Geral.xlsx"
+                    st.error(f"Erro ao salvar: {e}")
         with col3:
             if criar_botao_padrao("Gerar Dashboard", "📊", "dashboard_button"):
                 if 'arquivo_salvo' not in st.session_state or not st.session_state.arquivo_salvo:
@@ -599,6 +540,5 @@ else:
                 st.info("Arquivo de histórico vazio.")
 
     else:
-        # Correção: Como a conversão agora vem do Sheets, não verificamos mais 'arquivo_conversao' aqui
         if not main_file:
             st.info("Aguardando upload do Relatório Mensal (Excel).")
