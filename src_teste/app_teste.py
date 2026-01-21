@@ -16,7 +16,7 @@ from Funções.processamento_de_dados import (enriquecer_com_compradores)
 st.set_page_config(page_title="Saving Docol Consolidado", page_icon="💰", layout="wide")
 
 # Módulos refatorados
-from Funções.processamento_de_dados import processar_itens_refatorado, processar_loucas_refatorado, obter_indicadores
+from Funções.processamento_de_dados import processar_itens_refatorado, processar_loucas_refatorado, obter_indicadores, exibir_ultra_debug
 from Funções.manipulação_de_arquivos import (
     carregar_dados, carregar_inputs_manuais, carregar_referencia_itens, 
     carregar_dados_compras_ano_anterior, carregar_historico_indicadores, 
@@ -80,155 +80,206 @@ if 'pagina_atual' not in st.session_state:
 def renderizar_configuracoes():
     URL_PLANILHA = "https://docs.google.com/spreadsheets/d/1B6FXiMB_AF5gQ8rfzBpmY7EJApcORLV3jzMraaoK4MI/edit?gid=28127707#gid=28127707" 
 
-    st.markdown("## ⚙️ Painel de Edição de Dados (Google Sheets)")
+    st.markdown("## ⚙️ Painel de Edição (Google Sheets)")
     
     col_nav1, col_nav2 = st.columns([0.2, 0.8])
     with col_nav1:
-        if st.button("⬅️ Voltar para Calculadora", type="secondary"):
+        if st.button("⬅️ Voltar", type="secondary"):
             st.session_state.pagina_atual = 'home'
             st.rerun()    
     with col_nav2:
-        st.link_button("↗️ Abrir Planilha no Navegador", URL_PLANILHA)
+        st.link_button("↗️ Abrir Planilha", URL_PLANILHA)
 
-    st.write("---") 
+    st.info("💡 As alterações são salvas diretamente no Google Sheets. Aguarde a confirmação de sucesso.")
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["Inputs Fixos", "Ref. Itens", "Conversão", "Inputs Itens", "Ref. Compras", "Ref. Compradores"])
+    # Organizando em Abas lógicas para caber tudo
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+        "📊 Inputs Gerais", 
+        "📅 Prazos & País", 
+        "🛠️ MO & Técnica", 
+        "📦 Cadastros Itens",
+        "🛒 Compras"
+    ])
 
-    # --- ABA 1: INPUTS FIXOS ---
+    # ---------------------------------------------------------------------
+    # ABA 1: INPUTS FIXOS (Mantido sua lógica original)
+    # ---------------------------------------------------------------------
     with tab1:
-        st.info("Aqui você altera os parâmetros globais. (Lógica de linha única)")
+        st.subheader("Parâmetros Globais")
         try:
             df_fixos = ler_aba_como_df(planilha, "Inputs_Fixos")
-            if not df_fixos.empty:
-                cols_nums = ['mo', 'perda_fusao_perc', 'frete_aquisicao_perc', 'premio_metal', 'premio']
-                for col in cols_nums:
-                    if col in df_fixos.columns:
-                        df_fixos[col] = pd.to_numeric(df_fixos[col].astype(str).str.replace(',', '.'), errors='coerce').fillna(0.0)
+            # Limpeza numérica necessária para o Sheets
+            cols_nums = ['mo', 'perda_fusao_perc', 'frete_aquisicao_perc', 'premio_metal', 'premio']
+            for col in cols_nums:
+                if col in df_fixos.columns:
+                    df_fixos[col] = pd.to_numeric(df_fixos[col].astype(str).str.replace(',', '.'), errors='coerce').fillna(0.0)
 
-                with st.form("form_fixos"):
-                    c1, c2, c3 = st.columns(3)
-                    novo_mo = c1.number_input("M.O.", value=float(df_fixos['mo'].iloc[0]) if len(df_fixos) > 0 else 0.0, format="%.2f")
-                    novo_perda = c2.number_input("Perda Fusão %", value=float(df_fixos['perda_fusao_perc'].iloc[0]) if len(df_fixos) > 0 else 0.0, format="%.4f")
-                    novo_frete = c3.number_input("Frete Aquisição %", value=float(df_fixos['frete_aquisicao_perc'].iloc[0]) if len(df_fixos) > 0 else 0.0, format="%.4f")
+            with st.form("form_fixos"):
+                c1, c2, c3 = st.columns(3)
+                # Pega valores com segurança (iloc[0] se existir)
+                val_mo = float(df_fixos['mo'].iloc[0]) if len(df_fixos) > 0 else 0.0
+                val_perda = float(df_fixos['perda_fusao_perc'].iloc[0]) if len(df_fixos) > 0 else 0.0
+                val_frete = float(df_fixos['frete_aquisicao_perc'].iloc[0]) if len(df_fixos) > 0 else 0.0
+                
+                novo_mo = c1.number_input("M.O. Geral", value=val_mo, format="%.2f")
+                novo_perda = c2.number_input("Perda Fusão %", value=val_perda, format="%.4f")
+                novo_frete = c3.number_input("Frete Aquisição %", value=val_frete, format="%.4f")
+                
+                c4, c5 = st.columns(2)
+                val_pm = float(df_fixos['premio_metal'].iloc[0]) if len(df_fixos) > 0 else 0.0
+                val_p = float(df_fixos['premio'].iloc[0]) if len(df_fixos) > 0 else 0.0
+
+                novo_premio_metal = c4.number_input("Prêmio Metal", value=val_pm, format="%.4f")
+                novo_premio = c5.number_input("Prêmio", value=val_p, format="%.4f")
+
+                if st.form_submit_button("💾 Salvar Inputs Fixos"):
+                    # Atualiza o DF na memória
+                    df_fixos.at[0, 'mo'] = novo_mo
+                    df_fixos.at[0, 'perda_fusao_perc'] = novo_perda
+                    df_fixos.at[0, 'frete_aquisicao_perc'] = novo_frete
+                    df_fixos.at[0, 'premio_metal'] = novo_premio_metal
+                    df_fixos.at[0, 'premio'] = novo_premio
                     
-                    c4, c5 = st.columns(2)
-                    novo_premio_metal = c4.number_input("Prêmio Metal", value=float(df_fixos['premio_metal'].iloc[0]) if len(df_fixos) > 0 else 0.0, format="%.4f")
-                    novo_premio = c5.number_input("Prêmio", value=float(df_fixos['premio'].iloc[0]) if len(df_fixos) > 0 else 0.0, format="%.4f")
-
-                    if st.form_submit_button("💾 Salvar Alterações em Inputs_Fixos"):
-                        df_fixos.at[0, 'mo'] = novo_mo
-                        df_fixos.at[0, 'perda_fusao_perc'] = novo_perda
-                        df_fixos.at[0, 'frete_aquisicao_perc'] = novo_frete
-                        df_fixos.at[0, 'premio_metal'] = novo_premio_metal
-                        df_fixos.at[0, 'premio'] = novo_premio
-                        atualizar_aba_completa(planilha, "Inputs_Fixos", df_fixos)
-                        st.success("Parâmetros fixos atualizados com sucesso!")
-                        time.sleep(1)
-                        st.rerun()
-            else:
-                st.warning("Aba Inputs_Fixos está vazia.")
+                    atualizar_aba_completa(planilha, "Inputs_Fixos", df_fixos)
+                    st.success("Salvo com sucesso!")
+                    time.sleep(1)
+                    st.rerun()
         except Exception as e:
-            st.error(f"Erro ao carregar Fixos: {e}")
+            st.error(f"Erro Inputs Fixos: {e}")
 
-    # --- ABA 2: REF ITENS ---
+    # ---------------------------------------------------------------------
+    # ABA 2: PRAZOS E PAÍS (Novos pedidos)
+    # ---------------------------------------------------------------------
     with tab2:
-        st.write("Adicione ou edite materiais.")
-        try:
-            df_ref = ler_aba_como_df(planilha, "Ref_Itens")
-            df_editado_ref = st.data_editor(df_ref, num_rows="dynamic", use_container_width=True, key="editor_ref")
-            if st.button("💾 Salvar Ref_Itens"):
-                atualizar_aba_completa(planilha, "Ref_Itens", df_editado_ref)
-                st.success("Ref_Itens atualizada!")
-        except Exception as e:
-            st.error(f"Erro: {e}")
+        c_prazo, c_pais = st.columns(2)
+        
+        with c_prazo:
+            st.subheader("📅 Prazos Fornecedor")
+            try:
+                df_prazos = ler_aba_como_df(planilha, "Prazo_Medio_Fornecedor")
+                # Editor
+                df_prazos_edit = st.data_editor(df_prazos, key="ed_prazo", num_rows="dynamic", use_container_width=True)
+                if st.button("💾 Salvar Prazos"):
+                    atualizar_aba_completa(planilha, "Prazo_Medio_Fornecedor", df_prazos_edit)
+                    st.success("Prazos salvos!")
+            except Exception as e:
+                st.warning("Aba 'Prazo_Medio_Fornecedor' não encontrada ou vazia.")
 
-    # --- ABA 3: CONVERSÃO ---
+        with c_pais:
+            st.subheader("🌍 País Fornecedor")
+            try:
+                df_pais = ler_aba_como_df(planilha, "Pais_Fornecedor")
+                df_pais_edit = st.data_editor(df_pais, key="ed_pais", num_rows="dynamic", use_container_width=True)
+                if st.button("💾 Salvar Países"):
+                    atualizar_aba_completa(planilha, "Pais_Fornecedor", df_pais_edit)
+                    st.success("Países salvos!")
+            except Exception as e:
+                st.warning("Aba 'Pais_Fornecedor' não encontrada ou vazia.")
+        
+        st.write("---")
+        st.subheader("👤 Compradores")
+        try:
+            df_comp = carregar_ref_compradores(planilha)
+            df_comp_edit = st.data_editor(df_comp, key="ed_comp", num_rows="dynamic", use_container_width=True)
+            if st.button("💾 Salvar Compradores"):
+                atualizar_aba_completa(planilha, "Ref_Compradores", df_comp_edit)
+                st.success("Salvo!")
+        except:
+            st.error("Erro Ref_Compradores")
+
+    # ---------------------------------------------------------------------
+    # ABA 3: MO E TÉCNICA (Novo pedido MO + Conversão)
+    # ---------------------------------------------------------------------
     with tab3:
-        st.write("Tabela de Conversão de Unidades.")
+        st.subheader("🛠️ Mão de Obra (MO_TM)")
+        try:
+            df_mo = ler_aba_como_df(planilha, "MO_TM")
+            # Formata visualmente se tiver dados
+            config_cols = {}
+            if not df_mo.empty and 'mo_base_tm' in df_mo.columns:
+                 # Garante que é número
+                 df_mo['mo_base_tm'] = pd.to_numeric(df_mo['mo_base_tm'].astype(str).str.replace(',', '.'), errors='coerce')
+                 config_cols = {"mo_base_tm": st.column_config.NumberColumn("MO Base (R$)", format="%.2f")}
+
+            df_mo_edit = st.data_editor(df_mo, key="ed_mo", num_rows="dynamic", use_container_width=True, column_config=config_cols)
+            
+            if st.button("💾 Salvar MO_TM"):
+                atualizar_aba_completa(planilha, "MO_TM", df_mo_edit)
+                st.success("Mão de obra salva!")
+        except Exception as e:
+            st.warning(f"Aba 'MO_TM' com erro ou inexistente: {e}")
+
+        st.divider()
+        st.subheader("Conversão de Unidades")
         try:
             df_conv = ler_aba_como_df(planilha, "Conversao")
-            df_editado_conv = st.data_editor(df_conv, num_rows="dynamic", use_container_width=True, key="editor_conv")
-            if st.button("💾 Salvar Conversao"):
-                atualizar_aba_completa(planilha, "Conversao", df_editado_conv)
-                st.success("Conversão atualizada!")
-        except Exception as e:
-            st.error(f"Erro: {e}")
+            df_conv_edit = st.data_editor(df_conv, key="ed_conv", num_rows="dynamic", use_container_width=True)
+            if st.button("💾 Salvar Conversão"):
+                atualizar_aba_completa(planilha, "Conversao", df_conv_edit)
+                st.success("Salvo!")
+        except: pass
 
-    # --- ABA 4: INPUTS ITENS ---
+    # ---------------------------------------------------------------------
+    # ABA 4: CADASTROS ITENS
+    # ---------------------------------------------------------------------
     with tab4:
-        st.write("Preços mensais por item.")
+        st.subheader("Ref. Itens (Cadastro Geral)")
         try:
-            df_itens = ler_aba_como_df(planilha, "Inputs_Itens")
-            df_editado_itens = st.data_editor(df_itens, num_rows="dynamic", use_container_width=True, key="editor_itens")
-            if st.button("💾 Salvar Inputs_Itens"):
-                atualizar_aba_completa(planilha, "Inputs_Itens", df_editado_itens)
-                st.success("Inputs_Itens atualizada!")
-        except Exception as e:
-            st.error(f"Erro: {e}")
+            df_ref = ler_aba_como_df(planilha, "Ref_Itens")
+            df_ref_edit = st.data_editor(df_ref, key="ed_ref", num_rows="dynamic", use_container_width=True)
+            if st.button("💾 Salvar Ref. Itens"):
+                atualizar_aba_completa(planilha, "Ref_Itens", df_ref_edit)
+                st.success("Salvo!")
+        except: pass
 
-    # --- ABA 5: REF COMPRAS ---
+        st.divider()
+        st.subheader("Inputs Itens (Preços Manuais)")
+        try:
+            df_input_it = ler_aba_como_df(planilha, "Inputs_Itens")
+            df_input_it_edit = st.data_editor(df_input_it, key="ed_in_it", num_rows="dynamic", use_container_width=True)
+            if st.button("💾 Salvar Inputs Itens"):
+                atualizar_aba_completa(planilha, "Inputs_Itens", df_input_it_edit)
+                st.success("Salvo!")
+        except: pass
+
+    # ---------------------------------------------------------------------
+    # ABA 5: COMPRAS
+    # ---------------------------------------------------------------------
     with tab5:
         ano_atual = datetime.now().year
         nome_aba_atual = f"Compras_{ano_atual}"
         nome_aba_anterior = f"Compras_{ano_atual-1}"
         
-        aba_selecionada = nome_aba_anterior 
-
+        # Lógica de seleção automática de aba
+        aba_selecionada = nome_aba_anterior
         try:
             todas_abas = [ws.title for ws in planilha.worksheets()]
             if nome_aba_atual in todas_abas:
                 aba_selecionada = nome_aba_atual
-                st.success(f"📅 Detectamos a tabela do ano atual: **{aba_selecionada}**. Editando ela.")
+                st.success(f"Editando tabela do ano atual: **{aba_selecionada}**")
             else:
-                st.info(f"ℹ️ Tabela '{nome_aba_atual}' não encontrada. Editando referência do ano anterior: **{aba_selecionada}**.")
-
+                st.info(f"Tabela '{nome_aba_atual}' não achada. Editando ano anterior: **{aba_selecionada}**")
+            
             df_compras = ler_aba_como_df(planilha, aba_selecionada)
+            
+            # Limpeza de preço
             if 'Preço Médio' in df_compras.columns:
                  df_compras['Preço Médio'] = pd.to_numeric(df_compras['Preço Médio'].astype(str).str.replace(',', '.'), errors='coerce')
 
-            df_editado_compras = st.data_editor(
+            df_compras_edit = st.data_editor(
                 df_compras, 
+                key="ed_comp_anual", 
                 num_rows="dynamic", 
-                use_container_width=True, 
-                key=f"editor_compras_{aba_selecionada}",
-                column_config={
-                    "Preço Médio": st.column_config.NumberColumn(format="R$ %.2f")
-                }
+                use_container_width=True,
+                column_config={"Preço Médio": st.column_config.NumberColumn(format="R$ %.2f")}
             )
-            
-            if st.button(f"💾 Salvar em {aba_selecionada}"):
-                atualizar_aba_completa(planilha, aba_selecionada, df_editado_compras)
-                st.success(f"Dados salvos na aba {aba_selecionada} com sucesso!")
+
+            if st.button(f"💾 Salvar {aba_selecionada}"):
+                atualizar_aba_completa(planilha, aba_selecionada, df_compras_edit)
+                st.success("Histórico de compras salvo!")
 
         except Exception as e:
             st.error(f"Erro ao carregar compras: {e}")
-        
-    # --- ABA 6: REF COMPRADORES ---
-    with tab6:
-        st.write("Defina Categoria e Comprador por **Código do Material** (Match Exato).")
-        st.info("O sistema compara o código do item processado com a coluna **Material** desta tabela.")
-        try:
-            df_comp = carregar_ref_compradores(planilha)
-            
-            df_editado_comp = st.data_editor(
-                df_comp, 
-                num_rows="dynamic", 
-                use_container_width=True, 
-                key="editor_compradores",
-                column_config={
-                    "Material": st.column_config.TextColumn("Código Material (ex: 100010...)"),
-                    "Categoria": st.column_config.TextColumn("Categoria"),
-                    "Comprador": st.column_config.TextColumn("Comprador")
-                }
-            )
-            
-            if st.button("💾 Salvar Ref_Compradores"):
-                atualizar_aba_completa(planilha, "Ref_Compradores", df_editado_comp)
-                st.success("Tabela de Compradores atualizada!")
-        except Exception as e:
-            st.error(f"Erro: {e}")
-
-# --- LÓGICA DE NAVEGAÇÃO ---
 
 if st.session_state.pagina_atual == 'config':
     renderizar_configuracoes()
@@ -260,8 +311,62 @@ else:
     if main_file: 
         try:
             dados_principais = carregar_dados(main_file)
-            with st.spinner("Carregando tabela de conversão do Google Sheets..."):
+            
+            # --- INITIALIZE VARIABLES TO AVOID "VARIABLE NOT DEFINED" ERRORS ---
+            df_prazos = pd.DataFrame() 
+            
+            with st.spinner("Carregando dados do Google Sheets..."):
                 mapa_conversao = carregar_planilha_conversao(planilha)
+                
+                # 1. Load All Auxiliary Tables
+                inputs_fixos, inputs_itens = carregar_inputs_manuais(planilha, ano_input)
+                st.session_state.inputs_fixos_guardados = inputs_fixos
+                
+                df_mo_tm = carregar_mo_tm(planilha)
+                compras_ano_anterior = carregar_dados_compras_ano_anterior(planilha, ano_input - 1)
+                referencia_itens = carregar_referencia_itens(planilha)
+                tabela_compradores = carregar_ref_compradores(planilha) 
+
+                # --- CRITICAL FIX: FORCE LOAD OF DEADLINES TABLE ---
+                # --- CORREÇÃO: CARREGAR PRAZOS (COM LIMPEZA DE VÍRGULA) ---
+                try:
+                    # 1. Conecta na aba
+                    aba_prazos = planilha.worksheet("Prazo_Medio_Fornecedor")
+                    
+                    # 2. Baixa dados
+                    dados_prazos = aba_prazos.get_all_records()
+                    df_prazos = pd.DataFrame(dados_prazos)
+                    
+                    # 3. Tratamento Numérico (PT-BR)
+                    if not df_prazos.empty:
+                        # Pega coluna B (Dias)
+                        cols = df_prazos.columns.tolist()
+                        if len(cols) >= 2:
+                            col_dias = cols[1]
+                            
+                            # A MÁGICA: Converte pra texto -> Tira ponto de milhar -> Troca vírgula por ponto
+                            # Ex: "1.200,50" -> "1200,50" -> "1200.50"
+                            # Ex: "180,00"   -> "180,00"  -> "180.00"
+                            df_prazos[col_dias] = (
+                                df_prazos[col_dias]
+                                .astype(str)
+                                .str.replace('.', '', regex=False) # Remove ponto de milhar se houver
+                                .str.replace(',', '.', regex=False) # Transforma vírgula decimal em ponto
+                            )
+                            
+                            # Agora converte para float seguro
+                            df_prazos[col_dias] = pd.to_numeric(df_prazos[col_dias], errors='coerce').fillna(30)
+                        
+                except Exception as e:
+                    st.warning(f"⚠️ Erro ao carregar Prazos: {e}")
+                    df_prazos = pd.DataFrame()
+                # -------------------------------------------------------
+                # -------------------------------------------------------
+
+                df_indicadores = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
+                if df_indicadores.empty:
+                    raise ValueError("Não foi possível coletar os indicadores econômicos.")
+                st.session_state.df_indicadores = df_indicadores
 
         except (ValueError, IOError) as e:
             st.error(f"❌ Erro ao carregar dados: {e}")
@@ -280,12 +385,35 @@ else:
                 with st.spinner("Conectando ao Sheets e baixando inputs..."):
                     # 1. Carregamento de TODAS as tabelas necessárias
                     inputs_fixos, inputs_itens = carregar_inputs_manuais(planilha, ano_input)
+                    st.session_state.inputs_fixos_guardados = inputs_fixos
                     df_mo_tm = carregar_mo_tm(planilha)
                     compras_ano_anterior = carregar_dados_compras_ano_anterior(planilha, ano_input - 1)
                     referencia_itens = carregar_referencia_itens(planilha)
                     
                     # --- CORREÇÃO 1: Carregar a tabela de compradores aqui ---
-                    tabela_compradores = carregar_ref_compradores(planilha) 
+                    tabela_compradores = carregar_ref_compradores(planilha)
+
+                    try:
+                        # 1. Seleciona a aba pelo nome no Google Sheets
+                        aba_prazos = planilha.worksheet("Prazo_Medio_Fornecedor")
+                        
+                        # 2. Baixa todos os dados como lista de dicionários
+                        dados_prazos = aba_prazos.get_all_records()
+                        
+                        # 3. Transforma em DataFrame
+                        df_prazos = pd.DataFrame(dados_prazos)
+                        
+                        # 4. Tratamento de colunas (Garante que a coluna de dias é número)
+                        if not df_prazos.empty:
+                            # Pega o nome da segunda coluna (onde estão os dias) dinamicamente
+                            col_dias = df_prazos.columns[1] 
+                            # Força converter para numero, erros viram NaN, depois preenche com 30
+                            df_prazos[col_dias] = pd.to_numeric(df_prazos[col_dias], errors='coerce').fillna(30)
+                            
+                    except Exception as e:
+                     st.warning(f"⚠️ Aviso: Não foi possível carregar a aba 'Prazo_Medio_Fornecedor'. Usando padrão 30 dias. Erro: {e}")
+                     df_prazos = pd.DataFrame()
+                    # -----------------------------------------------
 
                     df_indicadores = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
                     if df_indicadores.empty:
@@ -309,7 +437,8 @@ else:
                         mes_input=mes_input_nome,
                         ano_input=ano_input,
                         df_conversao=mapa_conversao,
-                        df_mo_tm=df_mo_tm
+                        df_mo_tm=df_mo_tm,
+                        df_prazos=df_prazos
                     )
                     
                     if not resultado_itens.empty:
@@ -379,6 +508,16 @@ else:
         cols_restantes = [c for c in resultado_filtrado.columns if c not in cols_existentes]
         
         st.dataframe(resultado_filtrado[cols_existentes + cols_restantes], use_container_width=True, hide_index=True, column_config=column_config)
+
+        # --- COLE ISTO AQUI (ANTES DOS BOTÕES DE SALVAR) ---
+        if 'inputs_fixos_guardados' in st.session_state:
+            exibir_ultra_debug(
+                df_resultado=resultado_filtrado, # Usa o filtrado para pegar o que vc tá vendo
+                df_indicadores=st.session_state.df_indicadores,
+                inputs_fixos=st.session_state.inputs_fixos_guardados
+            )
+        # ---------------------------------------------------
+
 
         st.write("---")
 
