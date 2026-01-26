@@ -4,6 +4,8 @@ from pathlib import Path
 import gspread
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
+from Funções.processamento_de_dados import calcular_mp_vetorizado
+import datetime
 
 def ler_aba_como_df(planilha, nome_aba):
     """
@@ -358,63 +360,111 @@ def atualizar_historico_global(df_novo_mes: pd.DataFrame, modo: str):
 
 # --- Adicione no final do arquivo: Funções/manipulação_de_arquivos.py ---
 
-def gerar_base_compras_novo_ano(df_historico_ano: pd.DataFrame):
+# Em Funções/manipulação_de_arquivos.py
+from datetime import datetime # Certifique-se que está importado no topo
+
+# Em Funções/manipulação_de_arquivos.py
+from datetime import datetime
+import pandas as pd
+import numpy as np
+
+# ... (outras funções) ...
+
+def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
     """
-    Gera a base de Compras para o próximo ano (ex: Compras_2026),
-    usando a MÉDIA PONDERADA de TODOS os meses do ano atual.
-    
-    Fórmula: Soma(Valor Líquido Total do Ano) / Soma(Quantidade Total do Ano)
+    Gera a base de Compras usando uma janela móvel dos ÚLTIMOS 24 MESES
+    baseada no Historico_Saving_Consolidado.
+    A Data será a ÚLTIMA data de compra registrada para aquele item.
     """
-    print("--- Gerando Base de Compras (Ano Completo) para o próximo ciclo ---")
+    print("--- Gerando Base de Compras (Janela 24 Meses - Última Data) ---")
     
-    if df_historico_ano.empty:
+    if df_historico_completo.empty:
         print("Erro: Histórico vazio.")
         return pd.DataFrame()
 
-    # 1. Filtra apenas linhas com quantidade válida (evita divisão por zero)
-    # Não filtramos mais por mês (usamos o ano todo que vier no df_historico_ano)
-    df_valido = df_historico_ano[df_historico_ano['quantidade'] > 0].copy()
+    df_calc = df_historico_completo.copy()
     
-    if df_valido.empty:
-        print("Aviso: Nenhum dado com quantidade > 0 encontrado no ano.")
+    # 1. Normaliza nomes das colunas
+    df_calc.columns = df_calc.columns.str.strip().str.lower()
+
+    # Correção de nome de coluna (Material -> codigo)
+    if 'material' in df_calc.columns:
+        df_calc = df_calc.rename(columns={'material': 'codigo'})
+    
+    if 'codigo' not in df_calc.columns:
+        print(f"Erro Crítico: Coluna 'codigo' não encontrada. Colunas: {list(df_calc.columns)}")
         return pd.DataFrame()
 
-    # 2. Garante que as colunas de cálculo são números
+    # 2. Tratamento de Data e Filtro de 24 Meses
+    if 'data' in df_calc.columns:
+        df_calc['data'] = pd.to_datetime(df_calc['data'], errors='coerce')
+        # Filtra últimos 24 meses
+        data_corte = datetime.now() - pd.DateOffset(months=24)
+        df_calc = df_calc[df_calc['data'] >= data_corte]
+    else:
+        print("Erro: Coluna 'Data' não encontrada.")
+        return pd.DataFrame()
+
+    # Função de limpeza de valores (R$ 1.200,00 -> 1200.00)
+    def limpar_valor_ptbr(valor):
+        if pd.isna(valor): return 0.0
+        s = str(valor).strip()
+        s = s.replace('R$', '').replace(' ', '')
+        if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.')
+        elif ',' in s: s = s.replace(',', '.')
+        try: return float(s)
+        except: return 0.0
+
     cols_calc = ['valor_liquido_total', 'quantidade']
     for col in cols_calc:
-        df_valido[col] = pd.to_numeric(df_valido[col], errors='coerce').fillna(0)
+        if col in df_calc.columns:
+            df_calc[col] = df_calc[col].apply(limpar_valor_ptbr)
 
-    # 3. Agrupamento (Média Ponderada Anual)
-    # Agrupa por Código e pega a primeira descrição que encontrar
+    # Remove itens sem quantidade ou inválidos
+    df_valido = df_calc[df_calc['quantidade'] > 0].copy()
+    
+    if df_valido.empty:
+        print("Aviso: Nenhum dado válido encontrado.")
+        return pd.DataFrame()
+
+    # 3. Agrupamento (Média Ponderada + Última Data)
+    # AQUI ESTÁ A MÁGICA: 'data': 'max' pega a data mais recente do grupo
     df_agrupado = df_valido.groupby('codigo', as_index=False).agg({
         'descricao_item': 'first',
         'valor_liquido_total': 'sum',
-        'quantidade': 'sum'
+        'quantidade': 'sum',
+        'data': 'max' 
     })
 
-    # Cálculo Ponderado: (Total Gasto no Ano) / (Total Comprado no Ano)
+    # 4. Cálculo do Preço Médio
     df_agrupado['preco_medio'] = df_agrupado['valor_liquido_total'] / df_agrupado['quantidade']
     
-    # 4. Formatação Final (Padrão para a aba Ref_Compras)
+    # 5. Formatação Final
     df_final = df_agrupado.rename(columns={
         'codigo': 'Código',
         'descricao_item': 'Descrição',
-        'preco_medio': 'Preço Médio'
+        'preco_medio': 'Preço Médio',
+        'data': 'Data'
     })
     
-    # Seleciona apenas as colunas padrão e arredonda
-    df_final = df_final[['Código', 'Descrição', 'Preço Médio']]
-    df_final['Preço Médio'] = df_final['Preço Médio'].round(4)
+    # Formata a data para string PT-BR (dd/mm/aaaa) para ficar bonito no Excel
+    if 'Data' in df_final.columns:
+        df_final['Data'] = df_final['Data'].dt.strftime('%d/%m/%Y')
     
-    # Ordena pelo código para ficar organizado
+    # Seleciona e Arredonda
+    cols_finais = ['Código', 'Descrição', 'Preço Médio', 'Data']
+    
+    # Garante que só colunas existentes sejam selecionadas
+    cols_existentes = [c for c in cols_finais if c in df_final.columns]
+    df_final = df_final[cols_existentes]
+    
+    if 'Preço Médio' in df_final.columns:
+        df_final['Preço Médio'] = df_final['Preço Médio'].round(4)
+    
     df_final.sort_values(by='Código', inplace=True)
     
-    print(f"Base de compras gerada com {len(df_final)} itens (Média Anual).")
+    print(f"Base gerada com sucesso: {len(df_final)} itens.")
     return df_final
-
-# --- Adicione no final de manipulação_de_arquivos.py ---
-
-# ... (Mantenha o resto do arquivo igual, vá até o final e substitua esta função) ...
 
 def carregar_ref_compradores(planilha):
     """

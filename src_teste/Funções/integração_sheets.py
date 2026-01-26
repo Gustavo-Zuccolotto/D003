@@ -296,110 +296,137 @@ def atualizar_aba_completa(planilha, nome_aba, df_novo):
         raise Exception(f"Erro ao atualizar aba {nome_aba}: {str(e)}")
 
 # --- FUNÇÃO PRINCIPAL: RESUMO ACUMULADO ---
-def gerar_resumo_anual_acumulado(planilha, ano_atual):
-    """
-    Lê a aba 'Historico_Saving_consolidado', converte tudo para número,
-    soma o acumulado do ano e recalcula as médias (preço/ref).
-    """
+# Em Funções/integração_sheets.py
+
+# Em Funções/integração_sheets.py
+
+# Em Funções/integração_sheets.py
+
+# Em Funções/integração_sheets.py
+
+from gspread.exceptions import APIError
+import time
+
+# Adicione o parametro df_fallback=None
+def gerar_resumo_por_item_consolidado(planilha, ano_atual, nome_aba_destino="Saving_por_Item", df_fallback=None):
+    print(f"\n[DEBUG] === INICIANDO RESUMO POR ITEM (ANO {ano_atual}) ===")
+    nome_aba_origem = "Historico_Saving_consolidado"
+    
+    df = pd.DataFrame()
+
     try:
-        nome_aba_origem = "Historico_Saving_consolidado"
-        nome_aba_destino = f"Resumo_Acumulado_{ano_atual}"
+        # --- BLOCO DE LEITURA COM RETRY ---
+        tentativas = 0
+        max_tentativas = 5
         
-        print(f"[RESUMO] Lendo '{nome_aba_origem}' para gerar '{nome_aba_destino}'...")
+        while tentativas < max_tentativas:
+            try:
+                print(f"[DEBUG] Tentativa de leitura {tentativas+1}/{max_tentativas}...")
+                worksheet = planilha.worksheet(nome_aba_origem)
+                todos_valores = worksheet.get_all_values()
+                
+                # Se vier vazio, não quebra imediatamente, tenta usar o fallback depois
+                if todos_valores:
+                    headers = todos_valores[0]
+                    dados = todos_valores[1:]
+                    df = pd.DataFrame(dados, columns=headers)
+                
+                break 
 
-        # 1. Lê o Histórico Completo
-        try:
-            worksheet_origem = planilha.worksheet(nome_aba_origem)
-            todos_valores = worksheet_origem.get_all_values()
-            if not todos_valores: return
-            headers = todos_valores[0]
-            dados = todos_valores[1:]
-            df = pd.DataFrame(dados, columns=headers)
-        except gspread.exceptions.WorksheetNotFound:
-            print(f"Aba origem '{nome_aba_origem}' não encontrada.")
-            return
-
-        # 2. Filtra o Ano Atual
-        if 'Data' in df.columns:
-            df['Data_dt'] = pd.to_datetime(df['Data'], errors='coerce')
-            df['Ano_calc'] = df['Data_dt'].dt.year
-            df_ano = df[df['Ano_calc'].astype(str) == str(ano_atual)].copy()
-        elif 'Ano' in df.columns:
-            df_ano = df[df['Ano'].astype(str) == str(ano_atual)].copy()
-        else:
-            df_ano = df.copy()
-
-        if df_ano.empty:
-            print(f"Sem dados para o ano {ano_atual}.")
-            return
-
-        # 3. LIMPEZA NUMÉRICA ROBUSTA
-        # Aplica _limpar_numero_sheets em todas as colunas que serão somadas
-        cols_soma = ['saving', 'valor_liquido_total', 'quantidade']
+            except gspread.exceptions.WorksheetNotFound:
+                print(f"⚠️ [AVISO] Aba '{nome_aba_origem}' ainda não existe.")
+                break # Sai do loop para usar o fallback
+            except APIError as e:
+                if e.response.status_code == 429:
+                    wait_time = (tentativas + 1) * 3
+                    print(f"⚠️ [COTA] Esperando {wait_time}s...")
+                    time.sleep(wait_time)
+                    tentativas += 1
+                else:
+                    print(f"❌ [ERRO API] {e}")
+                    break
         
-        for col in cols_soma:
-            if col in df_ano.columns:
-                df_ano[col] = df_ano[col].apply(_limpar_numero_sheets)
-
-        # 4. AGRUPAMENTO (SOMA)
-        # Agrupa por Material (codigo), Centro e Tipo (se existir)
-        group_cols = []
-        if 'codigo' in df_ano.columns: group_cols.append('codigo')
-        elif 'Material' in df_ano.columns: group_cols.append('Material')
-        
-        if 'centro' in df_ano.columns: group_cols.append('centro')
-        if 'tipo' in df_ano.columns: group_cols.append('tipo')
-        
-        if not group_cols:
-            print("Erro: Não encontrei coluna 'codigo' ou 'Material' para agrupar.")
-            return
-
-        # Dicionário de Agregação
-        agg_dict = {c: 'sum' for c in cols_soma if c in df_ano.columns}
-        
-        # Para as outras colunas (Descrição, Comprador, etc), pega o PRIMEIRO valor
-        cols_texto = [c for c in df_ano.columns if c not in group_cols and c not in cols_soma and c not in ['Data', 'Data_dt', 'Ano_calc']]
-        for c in cols_texto:
-            agg_dict[c] = 'first'
-
-        # Executa o agrupamento
-        df_resumo = df_ano.groupby(group_cols, as_index=False).agg(agg_dict)
-
-        # 5. RECALCULO DE MÉDIAS E PERCENTUAIS (Para manter as mesmas colunas)
-        
-        # Preço Médio Anual (preco_sem_imposto) = Total Gasto / Total Qtd
-        if 'valor_liquido_total' in df_resumo.columns and 'quantidade' in df_resumo.columns:
-            df_resumo['preco_sem_imposto'] = np.where(
-                df_resumo['quantidade'] > 0,
-                df_resumo['valor_liquido_total'] / df_resumo['quantidade'],
-                0
-            )
-
-        # Ref. Mercado Anual (ref_merc)
-        # Se Saving = (Ref - Preço) * Qtd -> Ref = (Saving / Qtd) + Preço
-        if 'saving' in df_resumo.columns and 'quantidade' in df_resumo.columns and 'preco_sem_imposto' in df_resumo.columns:
-             df_resumo['ref_merc'] = np.where(
-                df_resumo['quantidade'] > 0,
-                (df_resumo['saving'] / df_resumo['quantidade']) + df_resumo['preco_sem_imposto'],
-                0
-            )
-
-        # Saving % Anual (saving_perc) = Total Saving / Total Gasto
-        if 'saving' in df_resumo.columns and 'valor_liquido_total' in df_resumo.columns:
-            df_resumo['saving_perc'] = np.where(
-                df_resumo['valor_liquido_total'] != 0,
-                (df_resumo['saving'] / df_resumo['valor_liquido_total']) * 100,
-                0
-            )
+        # --- AQUI ESTA A MAGICA: USO DO FALLBACK ---
+        if (df.empty or len(df) == 0) and df_fallback is not None and not df_fallback.empty:
+            print("⚠️ [FALLBACK] Histórico vazio ou inacessível. Usando dados da memória (Mês Atual).")
+            df = df_fallback.copy()
             
-        # Define Data como o último dia do ano (apenas referência)
-        df_resumo['Data'] = f"{ano_atual}-12-31"
+            # Normaliza nomes de colunas do Fallback para bater com o padrão
+            cols_map = {'data': 'Data', 'codigo': 'Material', 'descricao_item': 'Descrição'}
+            df.rename(columns={k: v for k, v in cols_map.items() if k in df.columns}, inplace=True)
+            
+            # Garante formato de string para os números (para passar pela limpeza igual aos dados do Sheets)
+            for col in df.columns:
+                df[col] = df[col].astype(str)
+        # -------------------------------------------
 
-        # 6. Salva (A função atualizar_aba_completa já formata para BR)
-        atualizar_aba_completa(planilha, nome_aba_destino, df_resumo)
+        if df.empty:
+            print(f"❌ [ERRO] Nenhum dado encontrado (Nem no Sheets, nem na Memória).")
+            return False
+
+        print(f"[DEBUG] Dados para processar: {len(df)} linhas.")
+
+        # 2. FILTRO DE ANO
+        col_data = next((c for c in df.columns if c.lower() == 'data'), None)
         
-        print(f"Resumo Anual atualizado com sucesso em '{nome_aba_destino}'.")
+        if col_data:
+            df['Data_dt'] = pd.to_datetime(df[col_data], dayfirst=True, errors='coerce')
+            df['Ano_calc'] = df['Data_dt'].dt.year
+            df = df[df['Ano_calc'].astype(str) == str(ano_atual)].copy()
+        else:
+            print("⚠️ [AVISO] Coluna 'Data' não encontrada. Usando todas as linhas.")
+
+        if df.empty:
+            print(f"⚠️ [AVISO] Filtro de ano {ano_atual} resultou em 0 linhas. Verifique se a data do arquivo está correta.")
+            # Se for Janeiro e filtrarmos e der zero, pode ser formato de data. 
+            # Mas vamos deixar retornar False ou continuar se quiser forçar.
+            return False
+
+        # 3. LIMPEZA NUMÉRICA
+        cols_soma = ['saving', 'valor_liquido_total', 'quantidade']
+        for col in cols_soma:
+            if col in df.columns:
+                df[col] = df[col].apply(_limpar_numero_sheets)
+
+        # 4. DEFINIR COLUNAS DE AGRUPAMENTO
+        group_cols = []
+        
+        col_cod = next((c for c in df.columns if c.lower() in ['codigo', 'material']), None)
+        if col_cod: group_cols.append(col_cod)
+        else: 
+            print("❌ Erro: Coluna Código/Material não encontrada.")
+            return False
+
+        col_desc = next((c for c in df.columns if c.lower() in ['descricao_item', 'descrição', 'descricao', 'description']), None)
+        if col_desc: group_cols.append(col_desc)
+        
+        col_tipo = next((c for c in df.columns if c.lower() == 'tipo'), None)
+        if col_tipo: group_cols.append(col_tipo)
+
+        # 5. EXECUTA O GROUPBY
+        agg_dict = {c: 'sum' for c in cols_soma if c in df.columns}
+        cols_info = ['categoria', 'comprador', 'indexador', 'principaismp', 'Categoria', 'Comprador']
+        for c in cols_info:
+            if c in df.columns: agg_dict[c] = 'first'
+
+        df_resumo = df.groupby(group_cols, as_index=False).agg(agg_dict)
+
+        # 6. CÁLCULOS FINAIS
+        if 'valor_liquido_total' in df_resumo.columns and 'quantidade' in df_resumo.columns:
+            df_resumo['preco_medio'] = np.where(df_resumo['quantidade'] > 0, df_resumo['valor_liquido_total'] / df_resumo['quantidade'], 0)
+
+        if 'saving' in df_resumo.columns and 'valor_liquido_total' in df_resumo.columns:
+            df_resumo['saving_perc'] = np.where(df_resumo['valor_liquido_total'] != 0, (df_resumo['saving'] / df_resumo['valor_liquido_total']), 0)
+
+        if 'saving' in df_resumo.columns:
+            df_resumo.sort_values(by='saving', ascending=False, inplace=True)
+
+        # 7. SALVAR
+        print(f"[DEBUG] Salvando {len(df_resumo)} linhas no resumo...")
+        time.sleep(2)
+        return atualizar_aba_completa(planilha, nome_aba_destino, df_resumo)
 
     except Exception as e:
-        print(f"Erro ao gerar resumo: {str(e)}")
-        traceback.print_exc()
+        print(f"❌ [ERRO CRÍTICO] Exceção no resumo: {str(e)}")
+        # traceback.print_exc()
+        return False

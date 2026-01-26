@@ -11,6 +11,8 @@ from Funções.integração_sheets import atualizar_aba_completa
 from Funções.manipulação_de_arquivos import ler_aba_como_df
 from Funções.manipulação_de_arquivos import (carregar_ref_compradores)
 from Funções.processamento_de_dados import (enriquecer_com_compradores)
+from Funções.integração_sheets import gerar_resumo_por_item_consolidado # Adicione no import lá em cima
+from Funções.manipulação_de_arquivos import gerar_base_compras_novo_ano
 
 # --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
 st.set_page_config(page_title="Saving Docol Consolidado", page_icon="💰", layout="wide")
@@ -591,50 +593,80 @@ else:
         with col2:
             if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
                 try:
-                    with st.spinner("Enviando dados para Saving_consolidado e Saving_por_Item..."):
-                        # 1. Cópia detalhada (Para a aba Saving_consolidado)
+                    with st.spinner("Enviando dados..."):
+                        # 1. SALVAR DETALHADO (Mantido igual)
+                        # Isso garante que o histórico no Sheets esteja atualizado com o mês atual
                         df_envio_detalhado = st.session_state.resultado.copy()
-
-                        # --- CORREÇÃO: CRIA A ABA AGRUPADA INCLUINDO A DATA ---
-                        # Agrupa ignorando Centro, UF e Fornecedor, mas MANTÉM A DATA
-                        df_por_item = df_envio_detalhado.groupby(['data', 'codigo', 'descricao_item', 'tipo'], as_index=False).agg({
-                            'quantidade': 'sum',
-                            'valor_liquido_total': 'sum',
-                            'saving': 'sum'
-                        })
                         
-                        # Recalcula o % para o totalizado
-                        df_por_item['saving_perc'] = (df_por_item['saving'] / df_por_item['valor_liquido_total'].replace(0, np.nan)) * 100
+                        # Limpeza antes de enviar
+                        df_envio_detalhado.replace([np.inf, -np.inf], np.nan, inplace=True)
+                        df_envio_detalhado.fillna(0, inplace=True)
 
-                        # 3. AJUSTE PARA O BI (Decimal 0.1879) nas duas tabelas
-                        for df in [df_envio_detalhado, df_por_item]:
-                            if 'saving_perc' in df.columns:
-                                df['saving_perc'] = pd.to_numeric(df['saving_perc'], errors='coerce').fillna(0) / 100
-                            
-                            # Limpeza de formatos para o Sheets não dar erro
-                            df.replace([np.inf, -np.inf], np.nan, inplace=True)
-                            df.fillna(0, inplace=True)
-
-                        # 4. SALVAMENTO NAS DUAS ABAS
-                        # Aba 1: Detalhada (com UF, Fornecedor, Centro)
                         sucesso_detalhe = salvar_dados_sheets(planilha, 'Saving_consolidado', df_envio_detalhado)
                         
-                        # Aba 2: POR ITEM (Agrupada apenas por Código e Data)
-                        sucesso_item = salvar_dados_sheets(planilha, 'Saving_por_Item', df_por_item)
+                        time.sleep(2) # Pausa para a API
+
+                        # 2. GERAR RESUMO POR ITEM (Mantido igual)
+                        st.write("Gerando consolidado por item...")
                         
+                        # Prepara o fallback (cópia dos dados atuais)
+                        df_atual_memoria = st.session_state.resultado.copy()
+                        
+                        sucesso_item = gerar_resumo_por_item_consolidado(
+                            planilha, 
+                            ano_input, 
+                            nome_aba_destino='Saving_por_Item',
+                            df_fallback=df_atual_memoria
+                        )
+                        
+                        time.sleep(2)
+                        
+                        # 3. SALVAR INDICADORES (Mantido igual)
                         sucesso_ind = False
                         if 'df_indicadores' in st.session_state and not st.session_state.df_indicadores.empty:
-                            # Esta função deve saber lidar com a aba "Histórico_Indicadores" ou similar
-                            # Se 'salvar_indicadores_sheets' apenas adicionar linhas, ótimo.
-                            # Se ela espera um DF acumulado, a lógica pode variar, mas a chamada é essa:
                             sucesso_ind = salvar_indicadores_sheets(planilha, st.session_state.df_indicadores)
-                        else:
-                            st.warning("Indicadores não encontrados na sessão para salvar.")
                         
+                        # =======================================================
+                        # 🎄 4. GATILHO DE DEZEMBRO: ATUALIZAR REF_COMPRAS (NOVO)
+                        # =======================================================
+                        if mes_input_nome == "Dezembro":
+                            st.markdown("---")
+                            st.info("🎄 Dezembro detectado! Atualizando base `Ref_Compras` com média dos últimos 24 meses...")
+                            
+                            try:
+                                # A. Baixa histórico COMPLETO para calcular
+                                ws_hist = planilha.worksheet("Historico_Saving_consolidado")
+                                dados_hist = ws_hist.get_all_values()
+                                
+                                if dados_hist:
+                                    df_hist_completo = pd.DataFrame(dados_hist[1:], columns=dados_hist[0])
+                                    
+                                    # B. Gera a nova base (Regra dos 24 meses)
+                                    # Certifique-se de ter importado essa função no topo!
+                                    df_ref_compras_atualizada = gerar_base_compras_novo_ano(df_hist_completo)
+                                    
+                                    if not df_ref_compras_atualizada.empty:
+                                        # C. SOBRESCREVE a aba Ref_Compras
+                                        # A função atualizar_aba_completa limpa a aba e cola o novo conteúdo
+                                        atualizar_aba_completa(planilha, "Ref_Compras", df_ref_compras_atualizada)
+                                        
+                                        st.success(f"✅ `Ref_Compras` atualizada com sucesso! ({len(df_ref_compras_atualizada)} itens recalculados).")
+                                    else:
+                                        st.warning("⚠️ Não foi possível gerar a nova base de compras (retorno vazio).")
+                                else:
+                                    st.warning("⚠️ Histórico de Saving vazio. Não foi possível atualizar Ref_Compras.")
+                                    
+                            except Exception as e_dez:
+                                st.error(f"Erro ao atualizar Ref_Compras em Dezembro: {e_dez}")
+                        # =======================================================
+
+                        # Confirmação Final
                         if sucesso_detalhe and sucesso_item:
-                            st.success("✅ Sucesso! Abas 'Saving_consolidado' e 'Saving_por_Item' atualizadas.")
+                            st.success("✅ Sucesso! Histórico atualizado e Resumo por Item recalculado.")
                             if sucesso_ind:
-                                st.success(" Indicadores também foram salvos!")
+                                st.success("Indicadores também foram salvos!")
+                        else:
+                            st.warning("Ocorreu um problema em uma das etapas de salvamento.")
                             
                 except Exception as e:
                     st.error(f"Erro ao salvar: {e}")
