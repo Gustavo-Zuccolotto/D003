@@ -170,13 +170,13 @@ def renderizar_configuracoes():
         with c_pais:
             st.subheader("🌍 País Fornecedor")
             try:
-                df_pais = ler_aba_como_df(planilha, "Pais_Fornecedor")
+                df_pais = ler_aba_como_df(planilha, "País_Fornecedor")
                 df_pais_edit = st.data_editor(df_pais, key="ed_pais", num_rows="dynamic", use_container_width=True)
                 if st.button("💾 Salvar Países"):
-                    atualizar_aba_completa(planilha, "Pais_Fornecedor", df_pais_edit)
+                    atualizar_aba_completa(planilha, "País_Fornecedor", df_pais_edit)
                     st.success("Países salvos!")
             except Exception as e:
-                st.warning("Aba 'Pais_Fornecedor' não encontrada ou vazia.")
+                st.warning("Aba 'País_Fornecedor' não encontrada ou vazia.")
         
         st.write("---")
         st.subheader("👤 Compradores")
@@ -248,9 +248,9 @@ def renderizar_configuracoes():
     # ABA 5: COMPRAS
     # ---------------------------------------------------------------------
     with tab5:
-        ano_atual = datetime.now().year
-        nome_aba_atual = f"Compras_{ano_atual}"
-        nome_aba_anterior = f"Compras_{ano_atual-1}"
+        ano_anterior = datetime.now().year -1
+        nome_aba_atual = f"Compras_{ano_anterior}"
+        nome_aba_anterior = f"Compras_{ano_anterior -1}"
         
         # Lógica de seleção automática de aba
         aba_selecionada = nome_aba_anterior
@@ -460,11 +460,34 @@ else:
                         st.warning("Nenhum dado gerado.")
                         st.session_state.resultado = pd.DataFrame()
                     else:
+                        # 1. Consolida Itens e Louças
                         resultado_final = pd.concat([resultado_itens, resultado_loucas], ignore_index=True)
                         
-                        # --- CORREÇÃO 2 e 3: Usar a variável correta e remover parêntese extra ---
+                        # 2. Enriquece com dados de compradores
                         resultado_final = enriquecer_com_compradores(resultado_final, tabela_compradores)
+
+                        # ==============================================================================
+                        # 🧹 FILTRO DE HIGIENE (OUTLIERS) - NOVO
+                        # ==============================================================================
+                        # Regra: Remove itens com Saving Percentual maior que 100% ou menor que -100%
+                        # Motivo: Evitar contaminação do histórico e dos relatórios com dados sujos.
                         
+                        # Garante que é numérico para não dar erro na comparação
+                        resultado_final['saving_perc'] = pd.to_numeric(resultado_final['saving_perc'], errors='coerce').fillna(0)
+
+                        mask_outlier = (resultado_final['saving_perc'] > 100) | (resultado_final['saving_perc'] < -100)
+                        qtd_outliers = mask_outlier.sum()
+
+                        if qtd_outliers > 0:
+                            st.warning(f"⚠️ **Filtro de Higiene Ativado:** {qtd_outliers} itens foram excluídos do resultado deste mês por apresentarem Saving % absurdo (> 100% ou < -100%).")
+                            
+                            # Mantém apenas os dados confiáveis (O til '~' inverte a seleção)
+                            resultado_final = resultado_final[~mask_outlier].copy()
+                        else:
+                            st.info("✅ Nenhum outlier extremo (>100% ou <-100%) detectado neste mês.")
+                        # ==============================================================================
+                        
+                        # 3. Salva no estado da sessão
                         st.session_state.resultado = resultado_final
                     
                     end_time = time.time()
