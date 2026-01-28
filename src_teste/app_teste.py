@@ -95,12 +95,13 @@ def renderizar_configuracoes():
     st.info("💡 As alterações são salvas diretamente no Google Sheets. Aguarde a confirmação de sucesso.")
 
     # Organizando em Abas lógicas para caber tudo
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "📊 Inputs Gerais", 
         "📅 Prazos & País", 
         "🛠️ MO & Técnica", 
         "📦 Cadastros Itens",
-        "🛒 Compras"
+        "🛒 Compras",
+        "Inputs Anuais"
     ])
 
     # ---------------------------------------------------------------------
@@ -263,6 +264,8 @@ def renderizar_configuracoes():
                 st.info(f"Tabela '{nome_aba_atual}' não achada. Editando ano anterior: **{aba_selecionada}**")
             
             df_compras = ler_aba_como_df(planilha, aba_selecionada)
+        
+    
             
             # Limpeza de preço
             if 'Preço Médio' in df_compras.columns:
@@ -282,6 +285,92 @@ def renderizar_configuracoes():
 
         except Exception as e:
             st.error(f"Erro ao carregar compras: {e}")
+    
+    # ---------------------------------------------------------------------
+    # ABA 6: INPUTS ANUAIS (CORRIGIDO)
+    # ---------------------------------------------------------------------
+    with tab6:
+        st.subheader("Inputs Anuais (Metas e Orçamento)")
+        
+        nome_aba_inputs = "Inputs_Anuais"
+
+        try:
+            # 1. Carregar dados
+            df_ref = ler_aba_como_df(planilha, nome_aba_inputs)
+            
+            # --- TRATAMENTO PRÉ-EDIÇÃO (Texto -> Número) ---
+            if df_ref.empty:
+                df_ref = pd.DataFrame(columns=["ano", "meta_anual", "orçamento"])
+            
+            # Converte 'ano' para número
+            df_ref['ano'] = pd.to_numeric(df_ref['ano'], errors='coerce').fillna(datetime.now().year).astype(int)
+
+            if df_ref['meta_anual'].dtype == 'O': 
+                df_ref['meta_anual'] = df_ref['meta_anual'].astype(str).str.replace('%', '').str.replace(',', '.').replace('nan', '0')
+                df_ref['meta_anual'] = pd.to_numeric(df_ref['meta_anual'], errors='coerce')
+
+            # Converte 'orçamento' (de "R$ 1.000,00" para 1000.00)
+            if df_ref['orçamento'].dtype == 'O':
+                df_ref['orçamento'] = (df_ref['orçamento'].astype(str)
+                                       .str.replace('R$', '', regex=False)
+                                       .str.replace('.', '', regex=False) 
+                                       .str.replace(',', '.', regex=False))
+                df_ref['orçamento'] = pd.to_numeric(df_ref['orçamento'], errors='coerce')
+
+            # --- EDITOR VISUAL (Configura as colunas) ---
+            df_editado = st.data_editor(
+                df_ref,
+                key="ed_ref_anuais",  # <--- CORREÇÃO: Mudei o nome da key para não dar conflito
+                num_rows="dynamic",
+                use_container_width=True,
+                column_config={
+                    "ano": st.column_config.NumberColumn(
+                        "Ano",
+                        format="%d", 
+                        min_value=2020,
+                        max_value=2050,
+                        step=1
+                    ),
+                    "meta_anual": st.column_config.NumberColumn(
+                        "Meta Anual (%)",
+                        format="%.2f%%", 
+                        min_value=0.0,
+                        max_value=1.0,
+                        step=0.001
+                    ),
+                    "orçamento": st.column_config.NumberColumn(
+                        "Orçamento Total",
+                        format="R$ %.2f", 
+                        min_value=0.0,
+                        step=1000.0
+                    )
+                }
+            )
+
+            if st.button("💾 Salvar Inputs Anuais"):
+                
+                # --- TRATAMENTO PÓS-EDIÇÃO (Número -> Texto Formatado BR) ---
+                df_salvar = df_editado.copy()
+                
+                # Formata Meta: 0.04 -> "4,00%"
+                df_salvar['meta_anual'] = df_salvar['meta_anual'].apply(lambda x: f"{x*100:.2f}%".replace('.', ','))
+                
+                # Formata Orçamento: 1000.50 -> "R$ 1.000,50"
+                def formatar_moeda(valor):
+                    try:
+                        return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                    except: return valor
+                
+                df_salvar['orçamento'] = df_salvar['orçamento'].apply(formatar_moeda)
+
+                # Salva
+                atualizar_aba_completa(planilha, nome_aba_inputs, df_salvar)
+                st.success("✅ Inputs Anuais atualizados com sucesso!")
+
+        except Exception as e:
+            st.error(f"Erro ao carregar Inputs Anuais: {e}")
+
+# --- RENDERIZAÇÃO DAS TELAS ---
 
 if st.session_state.pagina_atual == 'config':
     renderizar_configuracoes()
