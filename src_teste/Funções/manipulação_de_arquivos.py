@@ -466,6 +466,7 @@ def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
     print(f"Base gerada com sucesso: {len(df_final)} itens.")
     return df_final
 
+# @st.cache_data
 def carregar_ref_compradores(planilha):
     """
     Lê a aba 'Ref_Compradores' do Google Sheets.
@@ -566,6 +567,7 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
     except Exception as e:
         raise e
     
+# @st.cache_data
 def carregar_mo_tm(planilha):
     """
     Lê a aba 'MO TM' e extrai o Material (coluna 4) e a MO (coluna 8).

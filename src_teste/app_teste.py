@@ -603,6 +603,13 @@ else:
             st.warning("Nenhum dado para exibir com os filtros atuais.")
 
         st.write("### Resultados Detalhados (Consolidado)")
+
+        df_display = resultado_filtrado.copy()
+
+        # Multiplica por 100 para o Streamlit exibir "10.00%" em vez de "0.10%"
+        # Isso NÃO afeta os downloads nem o salvamento no Sheets
+        if 'saving_perc' in df_display.columns:
+            df_display['saving_perc'] = df_display['saving_perc'] * 100
         
         column_config = {
             "tipo": st.column_config.TextColumn("Categoria (Tipo)"),
@@ -621,7 +628,7 @@ else:
         cols_existentes = [c for c in cols_order if c in resultado_filtrado.columns]
         cols_restantes = [c for c in resultado_filtrado.columns if c not in cols_existentes]
         
-        st.dataframe(resultado_filtrado[cols_existentes + cols_restantes], use_container_width=True, hide_index=True, column_config=column_config)
+        st.dataframe(df_display[cols_existentes + cols_restantes], use_container_width=True, hide_index=True, column_config=column_config)
 
         # --- COLE ISTO AQUI (ANTES DOS BOTÕES DE SALVAR) ---
         if 'inputs_fixos_guardados' in st.session_state:

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import re
 from statistics import mean
 import yfinance as yf
+import streamlit as st
 
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
@@ -197,6 +198,7 @@ def buscar_ipc(mes: int, ano: int):
                     valor_texto = celula.text.strip()
                     if valor_texto and valor_texto != '--':
                         try:
+                            # Converte string "%" para float numérico (ex: 0.5)
                             valor = float(valor_texto.replace('%', '').replace(',', '.'))
                             valores.append(valor)
                         except:
@@ -206,10 +208,30 @@ def buscar_ipc(mes: int, ano: int):
                 dados_por_ano[ano_linha] = valores
 
         ano_str = str(ano)
+        
         if ano_str in dados_por_ano and 1 <= mes <= 12:
-            valor_mes = dados_por_ano[ano_str][mes - 1]
-            if valor_mes is not None:
-                return valor_mes / 100 
+            lista_valores = dados_por_ano[ano_str]
+            meses_para_acumular = lista_valores[:mes]
+            
+            # --- DEBUG ESPIÃO NO TERMINAL ---
+            print(f"\n[DEBUG IPC] Calculando YTD China para {mes}/{ano}...")
+            print(f"[DEBUG IPC] Meses encontrados (Jan até Mês {mes}): {meses_para_acumular}")
+            
+            fator_acumulado = 1.0
+            dados_validos = False
+            
+            for i, val in enumerate(meses_para_acumular):
+                if val is not None:
+                    fator_anterior = fator_acumulado
+                    fator_acumulado *= (1 + (val / 100.0))
+                    dados_validos = True
+                    # Mostra passo a passo
+                    print(f"   -> Mês {i+1}: {val}% | Acumulado: {fator_anterior:.6f} * {(1 + val/100):.6f} = {fator_acumulado:.6f}")
+            
+            if dados_validos:
+                final = fator_acumulado - 1.0
+                print(f"[DEBUG IPC] Resultado Final YTD: {final:.6f} ({final*100:.4f}%)\n")
+                return final
 
         return None
 
@@ -378,156 +400,138 @@ def calcular_variacao_percentual(valor_atual, valor_anterior):
     except Exception as e:
         print(f"Erro ao calcular variação: {e}")
         return None
+    
+@st.cache_data
 
 def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int):
+    # --- FIX DE SEGURANÇA: Remove decimais (.0) do ano ---
+    try:
+        ano_input = int(float(ano_input))
+    except:
+        pass 
+
     print(f"[INFO] Coletando dados para {mes_input_nome}/{ano_input}...")
 
     meses_ordem = list(MESES_MAP.keys())
 
-    # 1. Coleta Mês Atual
+    # 1. Coleta Mês ATUAL (Para Indexadores YTD e Referência)
     df_atual = coletar_indicadores(mes_input_nome, ano_input)
+    
     if df_atual.empty or df_atual.iloc[0].isnull().all():
         print("❌ Não foi possível coletar dados para o mês atual.")
         return pd.DataFrame()
-    print("[OK] Dados do mês atual coletados.")
 
-    # 2. Define Mês Anterior
-    mes_num_atual_idx = meses_ordem.index(mes_input_nome)
-    mes_num_atual = mes_num_atual_idx + 1 # 1 a 12
-
-    if mes_num_atual_idx > 0:
-        mes_anterior_nome = meses_ordem[mes_num_atual_idx - 1]
-        ano_anterior = ano_input
-    else:
-        mes_anterior_nome = "Dezembro"
-        ano_anterior = ano_input - 1
+    # 2. Coleta BASE FIXA (Dezembro do Ano Anterior) - Para Cálculo YTD dos Indexadores
+    mes_base_nome = "Dezembro"
+    ano_base = int(ano_input - 1) 
     
-    print(f"[INFO] Buscando mês anterior: {mes_anterior_nome}/{ano_anterior}")
-
-    # 3. Coleta Mês Anterior
-    df_anterior = coletar_indicadores(mes_anterior_nome, ano_anterior)
-    if df_anterior.empty or df_anterior.iloc[0].isnull().all():
-        print(f"⚠️ Dados anteriores não encontrados ({mes_anterior_nome}). Variações serão nulas.")
-        df_anterior = pd.DataFrame(columns=df_atual.columns)
-        df_anterior.loc[0] = [None] * len(df_atual.columns)
-
-    # 4. Prepara DataFrame de Resultado
-    df_resultado = df_atual.copy()
-    df_resultado['Mês Ref. Anterior'] = MESES_MAP[mes_anterior_nome]
-    df_resultado['Ano Ref. Anterior'] = ano_anterior
-
-    # --- CÁLCULOS DE VARIAÇÃO PADRÃO ---
-    valor_dolar_atual = df_atual.iloc[0].get("Dólar")
-    valor_dolar_anterior = df_anterior.iloc[0].get("Dólar")
-
-    # A) Metais LME (Cobre, Zinco, Níquel, Chumbo)
-    colunas_metais = ["Cobre", "Zinco", "Níquel", "Chumbo"]
-    for col in colunas_metais:
-        nova_col = f"Variação LME - {col}"
-        valor_atual = df_atual.iloc[0].get(col)
-        valor_anterior = df_anterior.iloc[0].get(col)
-        
-        if pd.notna(valor_atual) and pd.notna(valor_dolar_atual) and pd.notna(valor_anterior) and pd.notna(valor_dolar_anterior):
-             var_lme = calcular_variacao_percentual(
-                (valor_atual * valor_dolar_atual),
-                (valor_anterior * valor_dolar_anterior)
-            )
-             df_resultado[nova_col] = var_lme
+    df_base = coletar_indicadores(mes_base_nome, ano_base)
+    
+    usou_fallback = False
+    if df_base.empty or df_base.iloc[0].isnull().all():
+        print(f"⚠️ Base YTD (Dez/{ano_base}) não encontrada. Usando mês anterior como fallback.")
+        idx = meses_ordem.index(mes_input_nome)
+        if idx > 0:
+            df_base = coletar_indicadores(meses_ordem[idx-1], ano_input)
         else:
-             df_resultado[nova_col] = None
+            df_base = df_atual
+        usou_fallback = True
 
-    # B) Ativos Simples (Moedas e Paládio)
-    colunas_simples = ["Dólar", "Euro", "Paládio"]
-    for col in colunas_simples:
-        valor_atual = df_atual.iloc[0].get(col)
-        valor_anterior = df_anterior.iloc[0].get(col)
-        df_resultado[f"Variação {col}"] = calcular_variacao_percentual(valor_atual, valor_anterior)
+    # 3. Coleta MÊS IMEDIATAMENTE ANTERIOR (M-1) - Para Commodities (Custo Reposição)
+    # Define quem é o mês anterior
+    idx_atual = meses_ordem.index(mes_input_nome)
+    if idx_atual == 0: # Se for Janeiro, M-1 é Dezembro do ano passado
+        mes_ant_nome = "Dezembro"
+        ano_ant = ano_input - 1
+    else:
+        mes_ant_nome = meses_ordem[idx_atual - 1]
+        ano_ant = ano_input
 
-    # C) Latão (Composto)
-    cobre_atual = df_atual.iloc[0].get("Cobre")
-    zinco_atual = df_atual.iloc[0].get("Zinco")
-    cobre_ant = df_anterior.iloc[0].get("Cobre")
-    zinco_ant = df_anterior.iloc[0].get("Zinco")
-
-    latão_atual_val = (0.6 * cobre_atual + 0.4 * zinco_atual) * valor_dolar_atual if pd.notna(cobre_atual) and pd.notna(zinco_atual) and pd.notna(valor_dolar_atual) else None
-    latão_anterior_val = (0.6 * cobre_ant + 0.4 * zinco_ant) * valor_dolar_anterior if pd.notna(cobre_ant) and pd.notna(zinco_ant) and pd.notna(valor_dolar_anterior) else None
-
-    df_resultado["Variação LME - Latão"] = calcular_variacao_percentual(latão_atual_val, latão_anterior_val)
+    # Se M-1 for igual a Base (Dezembro), usamos o df_base. Se não, coletamos.
+    if mes_ant_nome == "Dezembro" and ano_ant == ano_base:
+        df_anterior_imediato = df_base.copy()
+        print(f"[INFO] Mês anterior é Dezembro (igual a base). Reutilizando.")
+    else:
+        print(f"[INFO] Coletando Mês Anterior específico: {mes_ant_nome}/{ano_ant}")
+        df_anterior_imediato = coletar_indicadores(mes_ant_nome, ano_ant)
     
-    # --- D) LÓGICA DA PRATA (Yahoo Finance) ---
-    print("--- Buscando dados da Prata (Yahoo Finance) ---")
+    # Marcação visual para debug e processamento
+    if not df_anterior_imediato.empty:
+        df_anterior_imediato['Tipo_Linha'] = 'ANTERIOR_IMEDIATO'
+
+    # 4. Prepara DataFrame de Resultado (Cálculos de Variação YTD continuam sendo Atual vs Base Dezembro)
+    df_resultado = df_atual.copy()
+    df_resultado['Tipo_Linha'] = 'ATUAL'
+    mes_ref_real = mes_base_nome if not usou_fallback else "Mês Anterior (Fallback)"
+    df_resultado['Mês Ref. Anterior'] = mes_ref_real
+    df_resultado['Ano Ref. Anterior'] = ano_base
+
+    # --- CÁLCULOS DE VARIAÇÃO (YTD - ACUMULADO: ATUAL vs BASE) ---
+    v_dol_at = df_atual.iloc[0].get("Dólar")
+    v_dol_base = df_base.iloc[0].get("Dólar")
+
+    # A) Metais LME (Cobre, Zinco, Níquel, Chumbo) - Variação para fins informativos ou indexadores atípicos
+    for col in ["Cobre", "Zinco", "Níquel", "Chumbo"]:
+        v_at = df_atual.iloc[0].get(col)
+        v_base = df_base.iloc[0].get(col)
+        
+        if pd.notna(v_at) and pd.notna(v_base) and pd.notna(v_dol_at) and pd.notna(v_dol_base):
+             df_resultado[f"Variação LME - {col}"] = calcular_variacao_percentual(
+                (v_at * v_dol_at), (v_base * v_dol_base)
+            )
+
+    # B) Moedas e Paládio
+    for col in ["Dólar", "Euro", "Paládio"]:
+        df_resultado[f"Variação {col}"] = calcular_variacao_percentual(
+            df_atual.iloc[0].get(col), df_base.iloc[0].get(col)
+        )
+
+    # C) Latão
+    c_at, z_at = df_atual.iloc[0].get("Cobre"), df_atual.iloc[0].get("Zinco")
+    c_base, z_base = df_base.iloc[0].get("Cobre"), df_base.iloc[0].get("Zinco")
     
-    # Busca Preço Absoluto e Variação
-    preco_prata, var_prata = buscar_dados_prata_yfinance(mes_num_atual, ano_input)
+    lat_at = (0.6 * c_at + 0.4 * z_at) * v_dol_at if (pd.notna(c_at) and pd.notna(z_at) and pd.notna(v_dol_at)) else None
+    lat_base = (0.6 * c_base + 0.4 * z_base) * v_dol_base if (pd.notna(c_base) and pd.notna(z_base) and pd.notna(v_dol_base)) else None
     
-    # Salva
+    df_resultado["Variação LME - Latão"] = calcular_variacao_percentual(lat_at, lat_base)
+    
+    # --- D) PRATA YTD ---
+    mes_num = meses_ordem.index(mes_input_nome) + 1
+    preco_prata, var_prata = buscar_dados_prata_yfinance(mes_num, ano_input)
     df_resultado["Prata"] = preco_prata
     df_resultado["Variação LME - Prata"] = var_prata
     
-    # (Removido CBOT - Prata como solicitado)
-
-    # --- OUTROS INDICADORES ESPECÍFICOS ---
+    # --- OUTROS ---
     var_zinco = df_resultado.get("Variação LME - Zinco", pd.Series([None])).iloc[0]
     var_latao = df_resultado.get("Variação LME - Latão", pd.Series([None])).iloc[0]
     var_cobre = df_resultado.get("Variação LME - Cobre", pd.Series([None])).iloc[0]
     
     df_resultado["SMM Zinco"] = (var_zinco * 1.012) if pd.notna(var_zinco) else None
     df_resultado["SMM Latão"] = (var_latao * 1.012) if pd.notna(var_latao) else None
-    
-    # Cobre Prata segue a variação do Cobre
     df_resultado["Variação LME - Cobre Prata"] = var_cobre
     
-    # =========================================================================
-    # 🧹 ORGANIZAÇÃO VISUAL DAS COLUNAS (ORDEM LÓGICA)
-    # =========================================================================
-    
+    # Organização Visual
     colunas_ordenadas = [
-        # 1. Cabeçalho
-        "Ano", "Mês", "Data Consulta",
-        
-        # 2. Indicadores Macro
-        "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada",
-        "Dólar", "Euro",
-        
-        # 3. Preços Metais (Valores Absolutos)
-        "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", 
-        "Prata", # <--- Nova coluna de valor absoluto
-        
-        # 4. Referência Anterior
+        "Ano", "Mês", "Data Consulta", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada", 
+        "Dólar", "Euro", "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", "Prata",
         "Mês Ref. Anterior", "Ano Ref. Anterior",
-        
-        # 5. Variações Metais
-        "Variação LME - Cobre", 
-        "Variação LME - Zinco", 
-        "Variação LME - Níquel", 
-        "Variação LME - Chumbo",
-        
-        # 6. Variações Macro
-        "Variação Dólar", 
-        "Variação Euro", 
-        "Variação Paládio",
-        
-        # 7. Variações Compostos/Específicos
-        "Variação LME - Latão",
-        "Variação LME - Prata", 
-        "SMM Zinco", 
-        "SMM Latão",
-        "Variação LME - Cobre Prata"
+        "Variação LME - Cobre", "Variação LME - Zinco", "Variação LME - Níquel", "Variação LME - Chumbo",
+        "Variação Dólar", "Variação Euro", "Variação Paládio", "Variação LME - Latão", "Variação LME - Prata", 
+        "SMM Zinco", "SMM Latão", "Variação LME - Cobre Prata", "Tipo_Linha"
     ]
 
-    # Concatena o mês atual com o histórico
-    df_final = pd.concat([df_resultado, df_anterior], ignore_index=True)
+    # CONSOLIDAÇÃO FINAL: Atual + Anterior Imediato (M-1) + Base (Dezembro)
+    df_base['Tipo_Linha'] = 'BASE_YTD'
+    
+    # Concatena todos
+    df_final = pd.concat([df_resultado, df_anterior_imediato, df_base], ignore_index=True)
+    
+    # Remove duplicatas mantendo a prioridade (Atual > Anterior > Base) caso sejam iguais
+    df_final = df_final.drop_duplicates(subset=['Ano', 'Mês', 'Tipo_Linha'])
 
-    # --- APLICA A ORDEM ---
-    # Filtra apenas colunas que realmente existem no DF (segurança contra erros)
     cols_existentes = [c for c in colunas_ordenadas if c in df_final.columns]
     
-    # Pega qualquer coluna extra que o sistema criou mas não listamos (para não perder dados)
-    cols_extras = [c for c in df_final.columns if c not in cols_existentes]
-
-    # Retorna na ordem organizada + extras no final
-    return df_final[cols_existentes + cols_extras]
-
+    return df_final[cols_existentes]
 
 # --- Substitua em Funções/indicadores_economicos.py ---
 
@@ -620,61 +624,49 @@ def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicad
 def buscar_dados_prata_yfinance(mes_atual: int, ano_atual: int):
     """
     Busca a Prata (SI=F) no Yahoo Finance.
-    Retorna uma tupla: (Preço_Médio_Absoluto, Variação_Decimal)
-    Exemplo: (30.50, 0.034) -> Preço $30.50, Variação +3.4%
+    Retorna: (Preço_Médio_Absoluto, Variação_Acumulada_Desde_Dez_Ano_Anterior)
     """
     try:
         ticker = "SI=F"
         
-        # Datas Mês Atual (Dia 1 ao 28 para segurança)
+        # 1. Datas Mês Atual (Período de Cálculo)
         inicio_atual = f"{ano_atual}-{mes_atual:02d}-01"
         fim_atual = f"{ano_atual}-{mes_atual:02d}-28"
         
-        # Datas Mês Anterior
-        if mes_atual == 1:
-            mes_ant = 12
-            ano_ant = ano_atual - 1
-        else:
-            mes_ant = mes_atual - 1
-            ano_ant = ano_atual
-            
-        inicio_ant = f"{ano_ant}-{mes_ant:02d}-01"
-        fim_ant = f"{ano_ant}-{mes_ant:02d}-28"
+        # 2. Datas BASE (Sempre Dezembro do Ano Anterior)
+        ano_base = ano_atual - 1
+        inicio_base = f"{ano_base}-12-01"
+        fim_base = f"{ano_base}-12-31"
 
-        # Baixa dados (progress=False para não sujar o log)
+        # Baixa dados
         df_atual = yf.download(ticker, start=inicio_atual, end=fim_atual, progress=False)
-        df_ant = yf.download(ticker, start=inicio_ant, end=fim_ant, progress=False)
+        df_base = yf.download(ticker, start=inicio_base, end=fim_base, progress=False)
 
-        # Verifica se baixou algo
-        if df_atual.empty or df_ant.empty:
-            print(f"⚠️ Aviso: Dados de Prata não encontrados (Yahoo).")
+        if df_atual.empty or df_base.empty:
+            print(f"⚠️ Aviso: Dados de Prata não encontrados (Atual ou Base).")
             return 0.0, 0.0
 
-        # Função interna para extrair o número puro (evita erro 'Series is ambiguous')
         def extrair_media_segura(df):
             if 'Close' in df.columns: val = df['Close']
-            else: val = df.iloc[:, 0] # Pega primeira coluna se não achar Close
-            
+            else: val = df.iloc[:, 0]
             media = val.mean()
-            
-            # Se for Series/DataFrame, pega o valor float dentro
             if isinstance(media, (pd.Series, pd.DataFrame)):
                 if media.empty: return 0.0
                 return float(media.values[0])
             return float(media)
 
         media_atual = extrair_media_segura(df_atual)
-        media_ant = extrair_media_segura(df_ant)
+        media_base = extrair_media_segura(df_base) # Média de Dezembro
 
-        if media_ant == 0: return media_atual, 0.0
+        if media_base == 0: return media_atual, 0.0
 
-        # Calcula variação
-        variacao = (media_atual / media_ant) - 1
+        # Variação Acumulada (YTD)
+        variacao = (media_atual / media_base) - 1
         
-        print(f"⚪ Prata (SI=F): Média Ant=${media_ant:.2f} | Atual=${media_atual:.2f} | Var={variacao:.2%}")
+        print(f"⚪ Prata YTD: Base(Dez/{ano_base})=${media_base:.2f} | Atual=${media_atual:.2f} | Var={variacao:.2%}")
         
         return float(media_atual), float(variacao)
 
     except Exception as e:
-        print(f"❌ Erro crítico ao buscar Prata: {e}")
+        print(f"❌ Erro Prata: {e}")
         return 0.0, 0.0
