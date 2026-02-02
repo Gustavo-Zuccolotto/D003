@@ -350,6 +350,9 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
     selic, tbf_calc = selic_result if selic_result else (None, None)
     paladio = resultados.get("paladio")
 
+    res_aluminio = resultados.get("aluminio")
+    preco_aluminio = res_aluminio[0] if res_aluminio else None
+
     dolar_medio = resultados.get("dolar")
     euro_medio = resultados.get("euro")
     
@@ -373,7 +376,8 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
         "Zinco": media_metal.get("Zinco"),
         "Chumbo": media_metal.get("Chumbo"),
         "Níquel": media_metal.get("Níquel"),
-        "Paládio": paladio
+        "Paládio": paladio,
+        "Alumínio": preco_aluminio  # <--- ADICIONADO NA COLUNA
     }])
 
     return historico
@@ -500,6 +504,14 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     preco_prata, var_prata = buscar_dados_prata_yfinance(mes_num, ano_input)
     df_resultado["Prata"] = preco_prata
     df_resultado["Variação LME - Prata"] = var_prata
+
+    # 1. Busca os valores
+    preco_alu, var_alu = buscar_dados_aluminio_yfinance(mes_num, ano_input)
+    
+    # 2. Injeta no DataFrame de Resultado
+    # Isso garante que a coluna 'Alumínio' na sua planilha tenha um número e não um objeto
+    df_resultado["Alumínio"] = preco_alu
+    df_resultado["Variação LME - Alumínio"] = var_alu
     
     # --- OUTROS ---
     var_zinco = df_resultado.get("Variação LME - Zinco", pd.Series([None])).iloc[0]
@@ -513,10 +525,11 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     # Organização Visual
     colunas_ordenadas = [
         "Ano", "Mês", "Data Consulta", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada", 
-        "Dólar", "Euro", "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", "Prata",
+        "Dólar", "Euro", "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", "Prata", "Alumínio", # <--- ADICIONADO AQUI
         "Mês Ref. Anterior", "Ano Ref. Anterior",
         "Variação LME - Cobre", "Variação LME - Zinco", "Variação LME - Níquel", "Variação LME - Chumbo",
-        "Variação Dólar", "Variação Euro", "Variação Paládio", "Variação LME - Latão", "Variação LME - Prata", 
+        "Variação Dólar", "Variação Euro", "Variação Paládio", "Variação LME - Latão", 
+        "Variação LME - Prata", "Variação LME - Alumínio", # <--- ADICIONADO AQUI
         "SMM Zinco", "SMM Latão", "Variação LME - Cobre Prata", "Tipo_Linha"
     ]
 
@@ -669,4 +682,50 @@ def buscar_dados_prata_yfinance(mes_atual: int, ano_atual: int):
 
     except Exception as e:
         print(f"❌ Erro Prata: {e}")
+        return 0.0, 0.0
+    
+
+
+def buscar_dados_aluminio_yfinance(mes_atual: int, ano_atual: int):
+    """
+    Busca Alumínio (ALI=F) e garante o retorno de números puros (float).
+    """
+    ticker = "ALI=F"
+    try:
+        # Datas Mês Atual
+        inicio_at = f"{ano_atual}-{mes_atual:02d}-01"
+        fim_at = f"{ano_atual}-{mes_atual:02d}-28"
+        
+        # Datas Base (Dezembro anterior)
+        ano_base = ano_atual - 1
+        inicio_base = f"{ano_base}-12-01"
+        fim_base = f"{ano_base}-12-31"
+
+        # Download
+        df_at = yf.download(ticker, start=inicio_at, end=fim_at, progress=False)
+        df_base = yf.download(ticker, start=inicio_base, end=fim_base, progress=False)
+
+        if df_at.empty or df_base.empty:
+            return 0.0, 0.0
+
+        def extrair_valor_numerico(df):
+            # O yfinance pode trazer nomes de colunas duplos, isso limpa:
+            col = 'Close' if 'Close' in df.columns else df.columns[0]
+            val = df[col].mean()
+            
+            # SEGREDO: Converte Series/Arrays para um float único do Python
+            if hasattr(val, 'item'): 
+                val = val.item()
+            return float(val) if pd.notna(val) else 0.0
+
+        media_at = extrair_valor_numerico(df_at)
+        media_base = extrair_valor_numerico(df_base)
+
+        if media_base == 0: return media_at, 0.0
+        
+        variacao = (media_at / media_base) - 1
+        return media_at, variacao
+
+    except Exception as e:
+        print(f"❌ Erro Crítico Alumínio: {e}")
         return 0.0, 0.0
