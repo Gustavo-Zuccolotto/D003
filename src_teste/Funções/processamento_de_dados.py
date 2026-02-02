@@ -910,42 +910,43 @@ def enriquecer_com_compradores(df_resultado: pd.DataFrame, df_compradores: pd.Da
     return df_merged
 
 def gerar_aba_por_item(df_consolidado: pd.DataFrame) -> pd.DataFrame:
-    """
-    CONSOLIDAÇÃO TOTAL POR ITEM:
-    Soma todo o histórico (Jan, Fev... Jul) em uma única linha por código.
-    Remove a coluna DATA para unificar.
-    """
     if df_consolidado.empty:
         return df_consolidado
 
-    # 1. Definição das chaves de Agrupamento (SEM DATA, SEM UF, SEM FORNECEDOR)
-    # Isso garante que o mesmo item, comprado em meses diferentes ou de fornecedores diferentes, vire uma linha só.
-    group_cols = ['codigo', 'descricao_item', 'tipo']
+    df = df_consolidado.copy()
+    
+    # Extrai o ano para o novo agrupamento
+    if 'data' in df.columns:
+        df['ano_grupo'] = pd.to_datetime(df['data']).dt.year
+    else:
+        df['ano_grupo'] = datetime.now().year
+
+    # 1. Definição das chaves de Agrupamento incluindo o ANO
+    group_cols = ['ano_grupo', 'codigo', 'descricao_item', 'tipo']
 
     # 2. Dicionário de Agregação
-    # O que for número a gente SOMA. O que for texto fixo do item a gente pega o PRIMEIRO.
     agg_dict = {
         'quantidade': 'sum',
         'valor_liquido_total': 'sum',
         'saving': 'sum',
-        # Mantém informações descritivas do item (pega a primeira ocorrência)
         'indexador': 'first',
         'principaismp': 'first', 
-        'categoria': 'first', # Se tiver enriquecido
-        'comprador': 'first'  # Se tiver enriquecido
+        'categoria': 'first',
+        'comprador': 'first'
     }
 
-    # Remove chaves do agg_dict que não existam no dataframe para não dar erro
-    agg_dict_final = {k: v for k, v in agg_dict.items() if k in df_consolidado.columns}
+    agg_dict_final = {k: v for k, v in agg_dict.items() if k in df.columns}
 
     # 3. Executa o Groupby
-    df_resumo = df_consolidado.groupby(group_cols, as_index=False).agg(agg_dict_final)
+    df_resumo = df.groupby(group_cols, as_index=False).agg(agg_dict_final)
 
-    # 4. Recalcula o Saving % (Soma do Saving / Soma do Valor Líquido)
-    # Isso é crucial: a média das porcentagens estaria errada matemática. Tem que ser sobre o total.
+    # 4. Renomeia a coluna do ano para 'data' conforme solicitado
+    df_resumo.rename(columns={'ano_grupo': 'data'}, inplace=True)
+
+    # 5. Recalcula o Saving %
     df_resumo['saving_perc'] = np.where(
         df_resumo['valor_liquido_total'] != 0,
-        (df_resumo['saving'] / df_resumo['valor_liquido_total']) * 100,
+        (df_resumo['saving'] / df_resumo['valor_liquido_total']),
         0.0
     )
 
