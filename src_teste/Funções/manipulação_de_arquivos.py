@@ -151,33 +151,74 @@ def carregar_planilha_conversao(planilha):
 def carregar_dados_compras_ano_anterior(planilha, ano_anterior):
     """
     Lê a aba 'Ref_Compras'.
-    Se você costuma ter uma aba por ano (ex: Compras_2024), mude o nome da aba abaixo 
-    ou renomeie sua aba no Sheets para apenas 'Ref_Compras'.
+    Versão BLINDADA COM DEBUG: Mostra colunas lidas e força a Coluna D se necessário.
     """
-    nome_aba = "Ref_Compras" # Ou f"Compras_{ano_anterior}" se preferir dinâmico
+    nome_aba = "Ref_Compras"
     
     try:
         dados_compras = ler_aba_como_df(planilha, nome_aba)
+        # Limpa espaços em branco dos nomes das colunas
         dados_compras.columns = dados_compras.columns.str.strip()
         
-        # Seleção e renomeação igual ao original
+        # --- DEBUG QUE VOCÊ PEDIU ---
+        print(f"\n---> [DIAGNOSTICO] Lendo aba '{nome_aba}'...")
+        print(f"---> [DIAGNOSTICO] Colunas encontradas pelo Python: {dados_compras.columns.tolist()}")
+        # ----------------------------
+        
+        # Verifica colunas essenciais (Código e Preço)
         if 'Código' in dados_compras.columns and 'Preço Médio' in dados_compras.columns:
-            dados_compras = dados_compras[['Código', 'Preço Médio']].copy()
+            cols = ['Código', 'Preço Médio']
+            
+            # 1. Tenta achar coluna que tenha "data" no nome (ignorando maiúsculas/minúsculas)
+            col_data = next((c for c in dados_compras.columns if 'data' in c.lower()), None)
+            
+            # 2. FALLBACK (A SOLUÇÃO): Se não achar pelo nome, PEGA A 4ª COLUNA (Índice 3 = Coluna D)
+            if not col_data:
+                if len(dados_compras.columns) >= 4:
+                    col_data = dados_compras.columns[3] # 0=A, 1=B, 2=C, 3=D
+                    print(f"---> [AVISO] Nome 'Data' não encontrado. FORÇANDO USO DA COLUNA D: '{col_data}'")
+                else:
+                    print("---> [ERRO CRÍTICO] A planilha tem menos de 4 colunas!")
+            else:
+                print(f"---> [SUCESSO] Coluna de Data identificada pelo nome: '{col_data}'")
+
+            if col_data:
+                cols.append(col_data)
+            
+            dados_compras = dados_compras[cols].copy()
             dados_compras['Código'] = dados_compras['Código'].astype(str)
             
-            # Converter preço para float
+            # Converter preço
             dados_compras['Preço Médio'] = pd.to_numeric(
                 dados_compras['Preço Médio'].astype(str).str.replace(',', '.'), 
                 errors='coerce'
             )
             
-            dados_compras = dados_compras.dropna().drop_duplicates(subset=['Código'])
+            # Converter Data e RENOMEAR para a variável interna
+            if col_data:
+                # Força dd/mm/aaaa
+                dados_compras[col_data] = pd.to_datetime(dados_compras[col_data], dayfirst=True, errors='coerce')
+                
+                # AQUI É O PULO DO GATO: Renomeia para o sistema entender
+                dados_compras = dados_compras.rename(columns={col_data: 'data_preco_anterior'})
+
+            dados_compras = dados_compras.dropna(subset=['Código', 'Preço Médio'])
+            
+            # Remove duplicatas (mantém a mais recente)
+            if 'data_preco_anterior' in dados_compras.columns:
+                dados_compras = dados_compras.sort_values('data_preco_anterior', ascending=False)
+            
+            dados_compras = dados_compras.drop_duplicates(subset=['Código'])
+            
+            # Renomeia preço para o padrão do sistema
             dados_compras = dados_compras.rename(columns={'Preço Médio': 'preco_anterior'})
+            
             return dados_compras
         else:
-            raise ValueError(f"As colunas 'Código' e 'Preço Médio' não foram encontradas na aba {nome_aba}")
+            raise ValueError(f"Colunas 'Código' e 'Preço Médio' sumiram! Colunas vistas: {dados_compras.columns.tolist()}")
             
     except Exception as e:
+        print(f"---> [ERRO FATAL] Falha em carregar_dados_compras_ano_anterior: {e}")
         raise IOError(f"Erro ao ler Compras do Sheets: {str(e)}")
 
 
@@ -372,98 +413,131 @@ import numpy as np
 
 def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
     """
-    Gera a base de Compras usando uma janela móvel dos ÚLTIMOS 24 MESES
-    baseada no Historico_Saving_Consolidado.
-    A Data será a ÚLTIMA data de compra registrada para aquele item.
+    Gera a base de Ref_Compras com lógica estatística:
+    1. Janela 12 meses: Calcula Média e Desvio Padrão.
+       Pega a última compra que esteja dentro de (Média +/- 2 * Std).
+       Se for outlier, tenta a penúltima, e assim por diante.
+    2. Fallback 24 meses: Se não achar nos 12m, pega a última compra direta.
     """
-    print("--- Gerando Base de Compras (Janela 24 Meses - Última Data) ---")
+    print("--- Gerando Base de Compras (Lógica Estatística 12m + Fallback 24m) ---")
     
     if df_historico_completo.empty:
-        print("Erro: Histórico vazio.")
         return pd.DataFrame()
 
     df_calc = df_historico_completo.copy()
     
-    # 1. Normaliza nomes das colunas
+    # 1. Normaliza
     df_calc.columns = df_calc.columns.str.strip().str.lower()
-
-    # Correção de nome de coluna (Material -> codigo)
-    if 'material' in df_calc.columns:
-        df_calc = df_calc.rename(columns={'material': 'codigo'})
+    if 'material' in df_calc.columns: df_calc = df_calc.rename(columns={'material': 'codigo'})
     
-    if 'codigo' not in df_calc.columns:
-        print(f"Erro Crítico: Coluna 'codigo' não encontrada. Colunas: {list(df_calc.columns)}")
+    # 2. Prepara Dados
+    if 'data' not in df_calc.columns or 'codigo' not in df_calc.columns:
+        print("Erro: Colunas 'data' ou 'codigo' faltando.")
         return pd.DataFrame()
 
-    # 2. Tratamento de Data e Filtro de 24 Meses
-    if 'data' in df_calc.columns:
-        df_calc['data'] = pd.to_datetime(df_calc['data'], errors='coerce')
-        # Filtra últimos 24 meses
-        data_corte = datetime.now() - pd.DateOffset(months=24)
-        df_calc = df_calc[df_calc['data'] >= data_corte]
-    else:
-        print("Erro: Coluna 'Data' não encontrada.")
-        return pd.DataFrame()
-
-    # Função de limpeza de valores (R$ 1.200,00 -> 1200.00)
-    def limpar_valor_ptbr(valor):
-        if pd.isna(valor): return 0.0
-        s = str(valor).strip()
-        s = s.replace('R$', '').replace(' ', '')
-        if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.')
-        elif ',' in s: s = s.replace(',', '.')
-        try: return float(s)
+    df_calc['data'] = pd.to_datetime(df_calc['data'], errors='coerce')
+    
+    # Limpeza de valores
+    def limpar_valor(v):
+        try: return float(str(v).replace('R$', '').replace('.', '').replace(',', '.'))
         except: return 0.0
+        
+    if 'valor_liquido_total' in df_calc.columns:
+        df_calc['valor_liquido_total'] = df_calc['valor_liquido_total'].apply(limpar_valor)
+    if 'quantidade' in df_calc.columns:
+        df_calc['quantidade'] = df_calc['quantidade'].apply(limpar_valor)
+    
+    # Calcula preço unitário de cada transação histórica
+    df_calc['preco_unit'] = np.where(df_calc['quantidade'] > 0, df_calc['valor_liquido_total'] / df_calc['quantidade'], 0)
+    df_calc = df_calc[df_calc['preco_unit'] > 0].copy()
 
-    cols_calc = ['valor_liquido_total', 'quantidade']
-    for col in cols_calc:
-        if col in df_calc.columns:
-            df_calc[col] = df_calc[col].apply(limpar_valor_ptbr)
+    # Define janelas de tempo
+    hoje = datetime.now()
+    data_12m = hoje - pd.DateOffset(months=12)
+    data_24m = hoje - pd.DateOffset(months=24)
 
-    # Remove itens sem quantidade ou inválidos
-    df_valido = df_calc[df_calc['quantidade'] > 0].copy()
+    # Filtra base geral para 24 meses (limite máximo)
+    df_24m = df_calc[df_calc['data'] >= data_24m].copy()
     
-    if df_valido.empty:
-        print("Aviso: Nenhum dado válido encontrado.")
-        return pd.DataFrame()
+    resultados = []
+    
+    # Agrupa por código para processar item a item
+    grupos = df_24m.groupby('codigo')
+    
+    print(f"Processando {len(grupos)} itens...")
 
-    # 3. Agrupamento (Média Ponderada + Última Data)
-    # AQUI ESTÁ A MÁGICA: 'data': 'max' pega a data mais recente do grupo
-    df_agrupado = df_valido.groupby('codigo', as_index=False).agg({
-        'descricao_item': 'first',
-        'valor_liquido_total': 'sum',
-        'quantidade': 'sum',
-        'data': 'max' 
-    })
+    for codigo, grupo in grupos:
+        try:
+            descricao = grupo['descricao_item'].iloc[0] if 'descricao_item' in grupo.columns else "Item"
+            
+            preco_selecionado = None
+            data_selecionada = None
+            metodo = ""
 
-    # 4. Cálculo do Preço Médio
-    df_agrupado['preco_medio'] = df_agrupado['valor_liquido_total'] / df_agrupado['quantidade']
+            # --- FASE 1: Tenta nos últimos 12 meses com estatística ---
+            grupo_12m = grupo[grupo['data'] >= data_12m].sort_values('data', ascending=False) # Do mais recente para antigo
+            
+            if not grupo_12m.empty:
+                if len(grupo_12m) == 1:
+                    # Só tem uma compra, confia nela
+                    preco_selecionado = grupo_12m['preco_unit'].iloc[0]
+                    data_selecionada = grupo_12m['data'].iloc[0]
+                    metodo = "12m_unico"
+                else:
+                    # Tem várias compras, aplica estatística
+                    media = grupo_12m['preco_unit'].mean()
+                    desvio = grupo_12m['preco_unit'].std(ddof=0) # Desvio padrão populacional
+                    
+                    # Se desvio for zero (preços iguais), qualquer um serve
+                    if desvio == 0:
+                        preco_selecionado = grupo_12m['preco_unit'].iloc[0]
+                        data_selecionada = grupo_12m['data'].iloc[0]
+                        metodo = "12m_fixo"
+                    else:
+                        limite_sup = media + (2 * desvio)
+                        limite_inf = media - (2 * desvio)
+                        
+                        # Itera da mais recente para a mais antiga procurando a primeira válida
+                        for idx, row in grupo_12m.iterrows():
+                            preco = row['preco_unit']
+                            if limite_inf <= preco <= limite_sup:
+                                preco_selecionado = preco
+                                data_selecionada = row['data']
+                                metodo = "12m_stat"
+                                break # Achou a mais recente válida, para.
+            
+            # --- FASE 2: Fallback 24 meses (se não achou no 12m) ---
+            if preco_selecionado is None:
+                # Pega o grupo original (24m) ordenado
+                grupo_24m_ord = grupo.sort_values('data', ascending=False)
+                if not grupo_24m_ord.empty:
+                    preco_selecionado = grupo_24m_ord['preco_unit'].iloc[0]
+                    data_selecionada = grupo_24m_ord['data'].iloc[0]
+                    metodo = "24m_direto"
+            
+            if preco_selecionado is not None:
+                resultados.append({
+                    'Código': codigo,
+                    'Descrição': descricao,
+                    'Preço Médio': preco_selecionado,
+                    'Data': data_selecionada.strftime('%d/%m/%Y'),
+                    'Metodo': metodo # Debug interno se precisar
+                })
+                
+        except Exception as e:
+            print(f"Erro item {codigo}: {e}")
+            continue
+
+    df_final = pd.DataFrame(resultados)
     
-    # 5. Formatação Final
-    df_final = df_agrupado.rename(columns={
-        'codigo': 'Código',
-        'descricao_item': 'Descrição',
-        'preco_medio': 'Preço Médio',
-        'data': 'Data'
-    })
-    
-    # Formata a data para string PT-BR (dd/mm/aaaa) para ficar bonito no Excel
-    if 'Data' in df_final.columns:
-        df_final['Data'] = df_final['Data'].dt.strftime('%d/%m/%Y')
-    
-    # Seleciona e Arredonda
-    cols_finais = ['Código', 'Descrição', 'Preço Médio', 'Data']
-    
-    # Garante que só colunas existentes sejam selecionadas
-    cols_existentes = [c for c in cols_finais if c in df_final.columns]
-    df_final = df_final[cols_existentes]
-    
-    if 'Preço Médio' in df_final.columns:
+    if not df_final.empty:
         df_final['Preço Médio'] = df_final['Preço Médio'].round(4)
-    
-    df_final.sort_values(by='Código', inplace=True)
-    
-    print(f"Base gerada com sucesso: {len(df_final)} itens.")
+        # Garante ordem das colunas
+        cols_final = ['Código', 'Descrição', 'Preço Médio', 'Data']
+        df_final = df_final[cols_final]
+        df_final.sort_values(by='Código', inplace=True)
+
+    print(f"Base gerada: {len(df_final)} itens.")
     return df_final
 
 # @st.cache_data
@@ -504,68 +578,6 @@ def carregar_ref_compradores(planilha):
         return pd.DataFrame(columns=["Material", "Categoria", "Comprador"])
     
 
-def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_anterior: pd.Series, inputs_fixos: pd.DataFrame) -> pd.DataFrame:
-    try:
-        pct_frete_aquisicao = inputs_fixos['frete_aquisicao_perc'].iloc[0]
-        pct_perda_fusao = inputs_fixos['perda_fusao_perc'].iloc[0]
-        premio_metal = inputs_fixos['premio_metal'].iloc[0]
-        acrescimo_mo_fixo = inputs_fixos['mo'].iloc[0] # O % que vai em cima da MO da tabela
-
-        tbf_estimada = ind_atual.get('TBF Estimada', 0.0)
-        df['preco_anterior'] = df['preco_anterior'].fillna(0)
-        df['mercado_perc'] = df['mercado_perc'].fillna(1.0) # Agora vindo dos meses como multiplicador
-        df['numero_dias'] = df['numero_dias'].fillna(30)
-        
-        condicao_tem_mp = df['principaismp'].notna() & (df['principaismp'] != "")
-        
-        # 1. Cálculos de MP
-        mp_atual = calcular_mp_vetorizado(df, ind_atual, premio_metal)
-        mp_anterior = calcular_mp_vetorizado(df, ind_anterior, premio_metal) 
-        
-        # 2. NOVA LÓGICA MDO: (Valor da Tabela MO TM) * (1 + % Fixos)
-        df['mo_base_tm'] = df['mo_base_tm'].fillna(0.0)
-        mdo_final = df['mo_base_tm'] * (1 + acrescimo_mo_fixo)
-        
-        # 3. Outros componentes
-        frete = mp_anterior * pct_frete_aquisicao 
-        perda_fusao_valor = mp_anterior * pct_perda_fusao
-        
-        tbf_decimal = tbf_estimada / 100 if pd.notna(tbf_estimada) else 0.0
-        fator_tempo = df['numero_dias'] / 30.0
-        taxa_composta = (1 + tbf_decimal) ** fator_tempo - 1
-        taxa_financeira_valor = (mp_anterior + perda_fusao_valor + mdo_final) * taxa_composta
-        
-        # 4. Ref Merc Final
-        ref_merc_com_mp = (mp_atual + frete + taxa_financeira_valor + mdo_final + perda_fusao_valor) * df['mercado_perc']
-        
-        # --- DEBUG VISUAL PARA O ITEM ESPECÍFICO ---
-        item_debug = '10001024000'
-        if item_debug in df['codigo'].values:
-            idx = df[df['codigo'] == item_debug].index[0]
-            with st.expander(f"🔍 DEBUG DETALHADO: Cálculo Ref. Merc - Item {item_debug}", expanded=True):
-                col_a, col_b = st.columns(2)
-                with col_a:
-                    st.write("**Composição do Custo (R$/kg):**")
-                    st.write(f"- MP Atual (LME): R$ {mp_atual[idx]:.4f}")
-                    st.write(f"- Frete ({pct_frete_aquisicao*100:.2f}%): R$ {frete[idx]:.4f}")
-                    st.write(f"- Perda Fusão ({pct_perda_fusao*100:.2f}%): R$ {perda_fusao_valor[idx]:.4f}")
-                    st.write(f"- MDO Final: R$ {mdo_final[idx]:.4f} *(Base {df['mo_base_tm'][idx]:.2f} + {acrescimo_mo_fixo*100:.1f}%)*")
-                    st.write(f"- Taxa Financ. ({tbf_estimada}%): R$ {taxa_financeira_valor[idx]:.4f}")
-                with col_b:
-                    st.write("**Ajuste e Resultado:**")
-                    st.write(f"- Soma das Parcelas: R$ {(mp_atual[idx] + frete[idx] + taxa_financeira_valor[idx] + mdo_final[idx] + perda_fusao_valor[idx]):.4f}")
-                    st.write(f"- Multiplicador Mercado: {df['mercado_perc'][idx]:.4f}")
-                    st.info(f"**REF. MERCADO FINAL: R$ {ref_merc_com_mp[idx]:.4f}**")
-
-        # Fallback para itens sem MP
-        variacao_map = {idx.replace('Variação ', ''): val for idx, val in ind_atual.items() if isinstance(idx, str) and idx.startswith('Variação ') and pd.notna(val)} 
-        variacao_aplicada = df['indexador'].map(variacao_map).fillna(0)
-        ref_merc_sem_mp = df['preco_anterior'] * (1 + variacao_aplicada)
-
-        df['ref_merc'] = np.where(condicao_tem_mp, ref_merc_com_mp, ref_merc_sem_mp)
-        return df
-    except Exception as e:
-        raise e
     
 # @st.cache_data
 def carregar_mo_tm(planilha):

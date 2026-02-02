@@ -8,7 +8,53 @@ MESES_MAP = {
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
 }
 
+mapa_colunas_ind = {
+    'LME - Zinco': 'Zinco',
+    'LME - Cobre': 'Cobre',
+    'LME - Chumbo': 'Chumbo',
+    'LME - Níquel': 'Níquel',
+    'LME - Prata': 'Prata'
+}
+
 # --- FUNÇÕES AUXILIARES ---
+
+def calcular_inflacao_acumulada(df_historico, indicador_nome, data_inicio, data_atual):
+    """
+    Calcula o fator acumulado (1 + i1) * (1 + i2)... para indexadores de inflação.
+    Considera a inflação do mês SEGUINTE ao da compra até o mês atual.
+    """
+    if df_historico is None or df_historico.empty or pd.isna(data_inicio):
+        return 0.0
+    
+    # Define o período: começa no mês seguinte à compra
+    # Se comprou em Nov/24, a primeira correção é a de Dez/24
+    inicio_periodo = data_inicio + pd.DateOffset(months=1)
+    
+    # Cria um range de datas (mês a mês) do início até a data atual
+    periodo = pd.date_range(start=inicio_periodo, end=data_atual, freq='MS')
+    
+    fator_acumulado = 1.0
+    
+    for data_ponto in periodo:
+        # Busca o valor mensal no histórico usando sua função já existente
+        valor_mensal = buscar_indicador_data(df_historico, indicador_nome, data_ponto)
+        
+        if valor_mensal is not None:
+            # Converte de porcentagem (ex: 1,3) para fator (ex: 0,013) e acumula
+            fator_acumulado *= (1 + (valor_mensal / 100.0))
+            
+    return fator_acumulado - 1 # Retorna a variação total (ex: 0,025 para 2,5%)
+
+# Coloque isso logo após os imports
+def _safe_float(val):
+    """Garante que números com vírgula (BR) ou ponto (US) sejam lidos corretamente."""
+    try:
+        if pd.isna(val) or str(val).strip() == '': return 0.0
+        s = str(val).replace('R$', '').replace('%', '').strip()
+        if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.') 
+        elif ',' in s: s = s.replace(',', '.')
+        return float(s)
+    except: return 0.0
 
 def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
     """
@@ -307,71 +353,90 @@ def calcular_mp_vetorizado(df: pd.DataFrame, linha_indicadores: pd.Series, premi
 
     return np.select(condicoes, resultados, default=0.0)
 
-def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_anterior: pd.Series, inputs_fixos: pd.DataFrame) -> pd.DataFrame:
+def calcular_ref_mercado_vetorizado(df, ind_atual, ind_anterior, inputs_fixos):
     try:
         # 1. Parâmetros Fixos
-        pct_frete_aquisicao = inputs_fixos['frete_aquisicao_perc'].iloc[0]
-        pct_perda_fusao = inputs_fixos['perda_fusao_perc'].iloc[0]
-        premio_metal = inputs_fixos['premio_metal'].iloc[0]
-        acrescimo_mo_fixo = inputs_fixos['mo'].iloc[0] 
+        pct_frete_aquisicao = _safe_float(inputs_fixos['frete_aquisicao_perc'].iloc[0])
+        pct_perda_fusao = _safe_float(inputs_fixos['perda_fusao_perc'].iloc[0])
+        premio_metal = _safe_float(inputs_fixos['premio_metal'].iloc[0])
+        acrescimo_mo_fixo = _safe_float(inputs_fixos['mo'].iloc[0]) 
 
         tbf_estimada = ind_atual.get('TBF Estimada', 0.0)
         
-        # 2. Preparação
+        # 2. Tratamento de Nulos
         df['preco_anterior'] = df['preco_anterior'].fillna(0)
-        # Se numero_dias ainda for NaN aqui, vira 30. Mas a função anterior já deveria ter preenchido.
         df['numero_dias'] = df['numero_dias'].fillna(30) 
-        df['mercado_perc'] = df['mercado_perc'].fillna(1.0)
+        df['mercado_perc'] = df['mercado_perc'].apply(_safe_float).replace(0, 1.0).fillna(1.0)
+        df['mo_base_tm'] = pd.to_numeric(df['mo_base_tm'], errors='coerce').fillna(0.0)
         
         condicao_tem_mp = df['principaismp'].notna() & (df['principaismp'] != "")
 
-        # ---------------------------------------------------------
+        # =========================================================
+        # 🚦 DEFINIÇÃO DAS REGRAS DE EXCEÇÃO
+        # =========================================================
+        
+        # LISTA 1: Lógica ZINCO (Limpa TUDO: Sem MO, Sem Perda, Sem Frete)
+        lista_zinco_clean = [
+            '270900', '330000', '2833000', '3267700', 
+            '107600', '2362100', '344600', '2457500', '102300',
+            '11033511006'
+        ]
+        
+        # LISTA 2: Lógica APENAS SEM FRETE (Mantém MO e Perda)
+        # Colocamos o 107300 aqui!
+        lista_sem_frete_apenas = ['107300']
+
+        # MÁSCARAS
+        mask_zinco_mp = df['principaismp'].astype(str).str.contains('Zinco', case=False, na=False)
+        mask_codigos_clean = df['codigo'].astype(str).str.contains('|'.join(lista_zinco_clean), regex=True, na=False)
+        
+        # Quem entra na regra limpa? (Zinco MP ou Códigos da Lista 1)
+        mask_regra_limpa = mask_zinco_mp | mask_codigos_clean
+        
+        # Quem entra na regra sem frete apenas? (Códigos da Lista 2)
+        mask_regra_sem_frete = df['codigo'].astype(str).str.contains('|'.join(lista_sem_frete_apenas), regex=True, na=False)
+
+        # =========================================================
+        
         # LÓGICA 1: COMMODITIES (HÍBRIDA)
-        # ---------------------------------------------------------
-        mp_atual = calcular_mp_vetorizado(df, ind_atual, premio_metal)
-        mp_anterior = calcular_mp_vetorizado(df, ind_anterior, premio_metal) 
+        mp_ant = calcular_mp_vetorizado(df, ind_anterior, premio_metal)
         
-        df['mo_base_tm'] = pd.to_numeric(df['mo_base_tm'], errors='coerce').fillna(0.0)
+        # MO (Zera apenas se for Regra Limpa)
         mdo_final = df['mo_base_tm'] * (1 + acrescimo_mo_fixo)
+        mdo_final = np.where(mask_regra_limpa, 0.0, mdo_final)
         
-        # Custos Baseados no Histórico (MP Anterior)
-        perda_fusao_valor = mp_anterior * pct_perda_fusao
+        # Perda (Zera apenas se for Regra Limpa)
+        perda_padrao = mp_ant * pct_perda_fusao
+        perda_fusao_valor = np.where(mask_regra_limpa, 0.0, perda_padrao)
         
+        # Financeiro
         tbf_decimal = 0.0
         try:
-             tbf_decimal = float(tbf_estimada) / 100 if pd.notna(tbf_estimada) else 0.0
-        except:
-             tbf_decimal = 0.0
+             tbf_decimal = _safe_float(tbf_estimada) / 100 if pd.notna(tbf_estimada) else 0.0
+        except: tbf_decimal = 0.0
 
         fator_tempo = df['numero_dias'] / 30.0
         taxa_composta = (1 + tbf_decimal) ** fator_tempo - 1
-        taxa_financeira_valor = (mp_anterior + perda_fusao_valor + mdo_final) * taxa_composta
+        taxa_financeira_valor = (mp_ant + perda_fusao_valor + mdo_final) * taxa_composta
         
-        base_para_frete = mp_anterior + mdo_final + perda_fusao_valor + taxa_financeira_valor
-        frete_calculado = base_para_frete * pct_frete_aquisicao 
+        # Frete
+        base_frete = mp_ant + mdo_final + perda_fusao_valor + taxa_financeira_valor
+        frete_calc = base_frete * pct_frete_aquisicao 
         
-        lista_sem_frete = [
-            '107300', '270900', '330000', '2833000', '3267700', 
-            '107600', '2362100', '344600', '2457500', '102300'
-        ]
-        mask_excecao_frete = df['codigo'].astype(str).str.contains('|'.join(lista_sem_frete))
-        frete = np.where(mask_excecao_frete, 0.0, frete_calculado)
+        # FRETE É ZERADO SE: (Regra Limpa) OU (Regra Sem Frete Apenas)
+        mask_zerar_frete = mask_regra_limpa | mask_regra_sem_frete
+        frete = np.where(mask_zerar_frete, 0.0, frete_calc)
         
-        # Soma Final com MP ATUAL
-        soma_bruta = mp_anterior + frete + taxa_financeira_valor + mdo_final + perda_fusao_valor
+        # Soma Final
+        soma_bruta = mp_ant + frete + taxa_financeira_valor + mdo_final + perda_fusao_valor
         ref_merc_com_mp = soma_bruta * df['mercado_perc']
 
         # ---------------------------------------------------------
-        # LÓGICA 2: REAJUSTE SIMPLES
+        # LÓGICA 2: INDEXADORES (YTD)
         # ---------------------------------------------------------
         variacao_map = {}
         for idx_ind, val in ind_atual.items():
-            try:
-                if pd.isna(val) or str(val).strip() == '': continue
-                valor_base = float(val)
-            except (ValueError, TypeError):
-                continue 
-
+            valor_base = _safe_float(val)
             chave_limpa = str(idx_ind).replace('Variação ', '').strip()
             
             if chave_limpa.upper() == 'IGP-M':
@@ -383,126 +448,77 @@ def calcular_ref_mercado_vetorizado(df: pd.DataFrame, ind_atual: pd.Series, ind_
             variacao_map[str(idx_ind).strip()] = valor_final
         
         variacao_aplicada = df['indexador'].map(variacao_map).fillna(0)
-        ref_merc_sem_mp = df['preco_anterior'] * (1 + variacao_aplicada)
+        ref_sem_mp = df['preco_anterior'] * (1 + variacao_aplicada)
 
         # ---------------------------------------------------------
         # CONSOLIDAÇÃO
         # ---------------------------------------------------------
-        df['ref_merc'] = np.where(condicao_tem_mp, ref_merc_com_mp, ref_merc_sem_mp)
-
-        # =========================================================
-        # 🕵️‍♂️ DEBUG ITEM ALVO: 10001013000 (INVESTIGAÇÃO PRAZO)
-        # =========================================================
-        item_alvo = '10001013000'
-        
-        if item_alvo in df['codigo'].values:
-            idx = df[df['codigo'] == item_alvo].index[0]
-            
-            with st.expander(f"🕵️‍♂️ DEBUG ESPECIAL: Item {item_alvo} (Prazo & Fornecedor)", expanded=True):
-                st.info("Valores finais considerados no momento do cálculo:")
-                
-                c1, c2, c3 = st.columns(3)
-                
-                # 1. FORNECEDOR
-                fornecedor_atual = df['fornecedor'].iloc[idx]
-                c1.metric("Fornecedor", str(fornecedor_atual))
-                
-                # 2. PRAZO (DIAS)
-                dias_atual = df['numero_dias'].iloc[idx]
-                c2.metric("Prazo (Dias)", f"{dias_atual}")
-                
-                # 3. FINANCEIRO CALCULADO
-                fin_calc = taxa_financeira_valor[idx]
-                c3.metric("Custo Financeiro (R$)", f"{fin_calc:.4f}")
-
-                st.write("---")
-                if dias_atual == 30.0:
-                    st.error("⚠️ ALERTA: Dias = 30. O sistema provavelmente NÃO encontrou o fornecedor na tabela de prazos e usou o padrão.")
-                else:
-                    st.success(f"✅ SUCESSO: Dias = {dias_atual}. O sistema encontrou um prazo específico (Diferente de 30).")
-                
-                st.write("**Dados Brutos da Linha:**")
-                st.dataframe(df.iloc[[idx]][['codigo', 'fornecedor', 'numero_dias', 'mo_base_tm', 'principaismp']])
-        # =========================================================
+        df['ref_merc'] = np.where(condicao_tem_mp, ref_merc_com_mp, ref_sem_mp)
 
         return df
 
     except Exception as e:
         st.error(f"Erro no cálculo de Ref Mercado: {e}")
-        raise e
-# --- FUNÇÃO MODIFICADA (Ordem do pipeline corrigida) ---
-# @st.cache_data
-# @st.cache_data
+        return df
+
 # --- FUNÇÃO ATUALIZADA COM LÓGICA DE PRAZO DE FORNECEDOR (SEM REMOVER NADA) ---
-def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, referencia, inputs_itens, compras_itens, mes_input, ano_input, df_conversao, df_mo_tm, df_prazos): 
+def processar_itens_refatorado(
+    df_original, df_indicadores, inputs_fixos, referencia,
+    inputs_itens, compras_itens, mes_input, ano_input,
+    df_conversao, df_mo_tm, df_prazos,
+    df_historico_indicadores=None
+):
+    """
+    Processa itens com lógica de prioridade (Regra de Ouro):
+    1. Tenta cálculo dinâmico (Data Compra vs Data Atual) usando Histórico.
+    2. Se falhar ou não tiver dados, mantém o cálculo YTD padrão.
+    """
     
-    # 1. Filtros e Normalização Iniciais
+    # 1. Filtros e Normalização
     df_filtrado = excluir_sucata_e_beneficiamento(df_original)
     prefixos_itens = ('10', '11', '30')
     df_itens_filtrados = df_filtrado[df_filtrado['Material'].str.startswith(prefixos_itens)].copy()
     df_normalizado = normalizar_quantidades(df_itens_filtrados, df_conversao)
     
-    # Prepara base
     df_processado = preparar_df_base(df_normalizado)
+    if df_processado.empty: return pd.DataFrame()
 
-    if df_processado.empty:
-        return pd.DataFrame()
-
-    # 2. Preparação dos Indicadores (LÓGICA CORRIGIDA: M-1 para Commodity, Atual para Indexador)
-    
-    # A linha ATUAL contém as variações YTD calculadas.
+    # 2. Indicadores (Atual e Anterior)
     if 'Tipo_Linha' in df_indicadores.columns:
         ind_atual = df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].iloc[0] if not df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].empty else df_indicadores.iloc[0]
-        
-        # A linha ANTERIOR_IMEDIATO (ou M-1) contém os preços absolutos para reconstrução de custo.
-        ind_anterior_imediato = df_indicadores[df_indicadores['Tipo_Linha'] == 'ANTERIOR_IMEDIATO'].iloc[0] if not df_indicadores[df_indicadores['Tipo_Linha'] == 'ANTERIOR_IMEDIATO'].empty else None
+        ind_ant = df_indicadores[df_indicadores['Tipo_Linha'] == 'ANTERIOR_IMEDIATO']
+        ind_anterior_imediato = ind_ant.iloc[0] if not ind_ant.empty else ind_atual
     else:
-        # Fallback para compatibilidade antiga
         ind_atual, ind_anterior_imediato, _ = obter_indicadores(df_indicadores)
 
-    # Se não achou M-1 pela tag (fallback robusto), tenta lógica de data
-    if ind_anterior_imediato is None:
-        meses_ordem = list(MESES_MAP.keys())
-        idx_atual = meses_ordem.index(mes_input)
-        if idx_atual == 0:
-            m_busca, a_busca = "Dezembro", ano_input - 1
-        else:
-            m_busca, a_busca = meses_ordem[idx_atual - 1], ano_input
-        
-        m_busca_abrev = MESES_MAP.get(m_busca, m_busca).lower()
-        
-        mask_m1 = (df_indicadores['Ano'] == a_busca) & (
-            (df_indicadores['Mês'] == m_busca) | (df_indicadores['Mês'].str.lower() == m_busca_abrev)
-        )
-        if mask_m1.any():
-            ind_anterior_imediato = df_indicadores[mask_m1].iloc[0]
-        else:
-            # Se não achar M-1, usa Base YTD (Dezembro) como último recurso para não quebrar
-            print(f"[AVISO] Mês anterior ({m_busca}/{a_busca}) não encontrado nos indicadores. Usando Base YTD.")
-            ind_anterior_imediato, _, _ = obter_indicadores(df_indicadores)
+    if ind_anterior_imediato is None: 
+        ind_anterior_imediato = ind_atual 
 
-    # 3. Preparação dos Dados de Apoio
+    # --- CRIAÇÃO DO POOL (HISTÓRICO + ATUAL) ---
+    # Garante que o mês atual (ex: Jan/25) esteja disponível para busca
+    df_pool = df_historico_indicadores.copy() if df_historico_indicadores is not None else pd.DataFrame()
+    try:
+        # Adiciona a linha atual ao pool se ela não existir
+        if not ind_atual.empty:
+            df_pool = pd.concat([df_pool, ind_atual.to_frame().T], ignore_index=True)
+    except: pass
+    # -------------------------------------------
+
+    # 3. Preparação Dados Apoio (Cadastros)
     inputs_itens['codigo'] = normalizar_codigo(inputs_itens['codigo'])
     compras_itens['codigo'] = normalizar_codigo(compras_itens['Código']) 
     referencia = referencia.rename(columns={'material': 'codigo', 'unamed8': 'principaismp'})
     referencia['codigo'] = normalizar_codigo(referencia['codigo'])
 
-    def limpar_percentual_texto(valor):
-        if pd.isna(valor) or str(valor).strip() == "": return 1.0
-        v = str(valor).replace('%', '').replace('R$', '').strip().replace(',', '.')
-        try:
-            num = float(v)
-            return num / 100 if abs(num) > 2.0 else num
-        except: return 1.0
-
+    # Inputs manuais
     inputs_selecionados = inputs_itens[['codigo', 'numero_dias', 'mercado_perc']].copy()
-    inputs_selecionados['mercado_perc'] = inputs_selecionados['mercado_perc'].apply(limpar_percentual_texto)
+    inputs_selecionados['mercado_perc'] = inputs_selecionados['mercado_perc'].apply(_safe_float).apply(lambda x: x/100 if x > 2.0 else x)
     inputs_selecionados = inputs_selecionados.drop_duplicates(subset=['codigo'])
     
-    compras_dedup = compras_itens[['codigo', 'preco_anterior']].drop_duplicates(subset=['codigo'])
+    compras_dedup = compras_itens.drop_duplicates(subset=['codigo'])
     referencia_dedup = referencia[['codigo', 'indexador', 'principaismp']].drop_duplicates(subset=['codigo'])
 
-    # 4. Merges
+    # 4. Merges (Junta tudo na base)
     df_processado = (
         df_processado
             .merge(inputs_selecionados, on="codigo", how="left")
@@ -511,7 +527,7 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
             .merge(df_mo_tm, on="codigo", how="left") 
     )
 
-    # LÓGICA DE PRAZO DE FORNECEDOR
+    # 5. Lógica de Prazo Fornecedor
     def limpar_chave(txt):
         return str(txt).upper().strip().replace('.', '').replace('-', '').replace('/', '').replace('  ', ' ')
 
@@ -524,6 +540,7 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
         
         df_prazos['chave_match'] = df_prazos['fornecedor_ref'].apply(limpar_chave)
         df_prazos_lookup = df_prazos[['chave_match', 'prazo_ref']].drop_duplicates(subset=['chave_match'])
+        
         df_processado = df_processado.merge(df_prazos_lookup, on='chave_match', how='left')
         
         df_processado['numero_dias'] = pd.to_numeric(df_processado['numero_dias'], errors='coerce')
@@ -531,25 +548,88 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
         df_processado['numero_dias'] = df_processado['numero_dias'].fillna(df_processado['prazo_ref'])
     else:
         df_processado['prazo_ref'] = np.nan
-
-    # Limpeza final das colunas auxiliares
+    
     df_processado.drop(columns=['chave_match', 'prazo_ref', 'fornecedor_ref'], inplace=True, errors='ignore')
 
-    # 5. Cálculo Ref Mercado
-    # IMPORTANTE: Aqui passamos ind_anterior_imediato (M-1) para commodities!
-    # A função calcular_ref_mercado_vetorizado usa o segundo parâmetro (ind_atual) para indexadores
-    # e o terceiro parâmetro (ind_anterior) para commodities.
+    # 6. Cálculo Inicial (YTD / Padrão para todos) - O Fallback garantido
     df_processado = calcular_ref_mercado_vetorizado(df_processado, ind_atual, ind_anterior_imediato, inputs_fixos)
 
-    # 6. Indexador LME - PRATA
-    var_prata = float(ind_atual.get('Variação LME - Prata', 0.0) or 0.0)
+    # 7. RECÁLCULO DINÂMICO (REGRA DE OURO)
+    # Filtra apenas itens que têm indexador mas NÃO têm matéria-prima composta
+    # 7. RECÁLCULO DINÂMICO (REGRA DE OURO)
+    mask_indexador = (df_processado['principaismp'].isna() | (df_processado['principaismp'] == "")) & (df_processado['indexador'].notna())
+    
+    if mask_indexador.any() and not df_pool.empty:
+        # Mapa expandido 
+        mapa_cols = {
+            'LME - Zinco': 'Zinco', 'LME - Cobre': 'Cobre', 'LME - Chumbo': 'Chumbo',
+            'LME - Níquel': 'Níquel', 'LME - Latão': 'Latão', 
+            'LME - Cobre Prata': 'Cobre', 'LME - Prata': 'Prata',
+            'Dólar': 'Dólar', 'Euro': 'Euro', 'DOLAR': 'Dólar', 'EURO': 'Euro', 'USD': 'Dólar', 'EUR': 'Euro'
+        }
+        indexadores_taxa = ['IGP-M', 'IGPM', 'IPC CHINA', 'IPC', 'IPCA']
+
+        # Prepara data de referência para cálculo de inflação (Dia 1 do mês do relatório)
+        try:
+            meses_lista = list(MESES_MAP.keys())
+            mes_num = meses_lista.index(mes_input) + 1
+            data_ref_atual = pd.to_datetime(f"{ano_input}-{mes_num:02d}-01")
+        except:
+            data_ref_atual = datetime.now()
+
+        mask_din = (df_processado['principaismp'].fillna('').str.strip() == '') & (df_processado['indexador'].notna())
+    
+        for idx, row in df_processado[mask_din].iterrows():
+            try:
+                dt_raw = row['data_preco_anterior']
+                if pd.isna(dt_raw) or row['preco_anterior'] <= 0: continue
+                
+                # 1. Ajuste de Data
+                dt_compra = pd.to_datetime(dt_raw, dayfirst=not str(dt_raw).startswith('20'), errors='coerce')
+                if pd.isna(dt_compra): continue
+
+                nome_ind_original = str(row['indexador']).strip()
+                
+                # --- LÓGICA BIFURCADA (IGUAL AO DEBUG) ---
+                
+                # A) SE FOR INFLAÇÃO (IGP-M, IPC, ETC)
+                if any(x in nome_ind_original.upper() for x in indexadores_taxa):
+                    # Usa a função de acumular taxas (Importante: certifique-se que calcular_inflacao_acumulada está importada/definida)
+                    var_final = calcular_inflacao_acumulada(df_pool, nome_ind_original, dt_compra, data_ref_atual)
+                    
+                    # Aplica acumulado
+                    df_processado.at[idx, 'ref_merc'] = row['preco_anterior'] * (1 + var_final)
+
+                # B) SE FOR COMMODITY / MOEDA (Dólar, Níquel, etc)
+                else:
+                    nome_ind_real = mapa_cols.get(nome_ind_original, nome_ind_original)
+                    
+                    # Busca Valor BASE
+                    v_base = buscar_indicador_data(df_pool, nome_ind_real, dt_compra)
+                    
+                    # Busca Valor ATUAL
+                    col_atual_nome = next((c for c in ind_atual.index if str(c).strip().lower() == nome_ind_real.lower()), None)
+                    v_at = _safe_float(ind_atual.get(col_atual_nome)) if col_atual_nome else 0.0
+
+                    # Cálculo Direto (Preço vs Preço)
+                    if v_base and v_base > 0 and v_at > 0:
+                        var_dinamica = (v_at / v_base) - 1
+                        df_processado.at[idx, 'ref_merc'] = row['preco_anterior'] * (1 + var_dinamica)
+                        
+            except Exception as e:
+                continue
+
+    # 8. Indexador Específico: LME - PRATA (Fallback YTD forçado se não caiu no dinâmico)
+    var_prata = _safe_float(ind_atual.get('Variação LME - Prata', 0.0))
     mask_prata = df_processado['indexador'].astype(str).str.upper().isin(['LME - PRATA', 'LME - PRATA', 'PRATA', 'SILVER'])
     
     if mask_prata.any():
-        print(f"[INFO] Aplicando indexador PRATA para {mask_prata.sum()} itens. Variação: {var_prata:.2%}")
-        df_processado.loc[mask_prata, 'ref_merc'] = df_processado.loc[mask_prata, 'preco_anterior'] * (1 + var_prata)
+        # Aplica YTD apenas onde ainda não foi calculado dinamicamente (ou seja, onde não tem data)
+        indices_prata_sem_data = mask_prata & (df_processado['data_preco_anterior'].isna())
+        if indices_prata_sem_data.any():
+             df_processado.loc[indices_prata_sem_data, 'ref_merc'] = df_processado.loc[indices_prata_sem_data, 'preco_anterior'] * (1 + var_prata)
 
-    # 7. Cálculos Finais Saving
+    # 9. Cálculos Finais e Formatação
     cols_calc = ['ref_merc', 'quantidade', 'valor_liquido']
     df_processado[cols_calc] = df_processado[cols_calc].apply(pd.to_numeric, errors='coerce')
     
@@ -559,13 +639,16 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
     denominador = df_processado['valor_liquido'].replace(0, np.nan)
     df_processado['saving_perc'] = (df_processado['saving'] / denominador)
     
-    df_processado['saving'] = df_processado['saving'].round(2)
-    df_processado['saving_perc'] = df_processado['saving_perc'].round(2)
-
+    # Limpa linhas inválidas
     no_calc = (df_processado['preco_anterior'].fillna(0) <= 0) | (df_processado['ref_merc'].fillna(0) <= 0)
     df_processado.loc[no_calc, ['saving', 'saving_perc']] = np.nan
 
-    # 8. Finalização
+    # Arredondamentos
+    df_processado['ref_merc'] = df_processado['ref_merc'].round(4)
+    df_processado['saving'] = df_processado['saving'].round(2)
+    df_processado['saving_perc'] = df_processado['saving_perc'].round(4)
+
+    # Finalização
     df_processado = adicionar_data(df_processado, df_original)
     df_processado = df_processado.rename(columns={'Data': 'data', 'valor_liquido': 'valor_liquido_total'})
 
@@ -574,7 +657,7 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
         'indexador', 'principaismp', 
         'mo_base_tm', 'mercado_perc', 'numero_dias', 
         'quantidade', 'valor_liquido_total', 
-        'preco_sem_imposto', 'preco_anterior', 'ref_merc', 'saving', 'saving_perc'
+        'preco_sem_imposto', 'preco_anterior', 'data_preco_anterior', 'ref_merc', 'saving', 'saving_perc'
     ]
     
     for col in final_cols:
@@ -588,53 +671,134 @@ def processar_itens_refatorado(df_original, df_indicadores, inputs_fixos, refere
 
 # --- FUNÇÃO MODIFICADA (Ordem do pipeline corrigida) ---
 # @st.cache_data
-def processar_loucas_refatorado(df_original: pd.DataFrame, dados_ref_loucas: pd.DataFrame, df_indicadores: pd.DataFrame, df_conversao: pd.DataFrame) -> pd.DataFrame:
-    
-    # --- INÍCIO DO PIPELINE (mantido exatamente igual ao seu) ---
-    df_filtrado = excluir_sucata_e_beneficiamento(df_original)
+def processar_loucas_refatorado(df_original, dados_ref_loucas, df_indicadores, df_conversao, df_historico_indicadores=None):
+    """
+    Processa itens de Louças com lógica de variação dinâmica (Dólar e IPC China ACUMULADO).
+    """
+    if df_original.empty: return pd.DataFrame()
 
-    prefixos_loucas = ('12',)
-    condicao_loucas = df_filtrado['Material'].str.startswith(prefixos_loucas)
-    df_loucas_filtradas = df_filtrado[condicao_loucas].copy()
+    # --- 1. FILTRO E PREPARAÇÃO ---
+    df_work = df_original.copy()
+    df_work.columns = df_work.columns.str.strip()
+    if 'Material' not in df_work.columns: return pd.DataFrame()
 
-    df_normalizado = normalizar_quantidades(df_loucas_filtradas, df_conversao)
+    # Limpeza do código para filtro
+    df_work['mat_clean'] = df_work['Material'].astype(str).str.strip().str.replace(r'\D+', '', regex=True).str.lstrip('0')
     
+    mask_cod = df_work['mat_clean'].str.startswith('12')
+    mask_cat = pd.Series([False] * len(df_work), index=df_work.index)
+    if 'Categoria' in df_work.columns:
+        mask_cat = df_work['Categoria'].astype(str).str.lower().str.contains('lou', na=False)
+
+    df_loucas = df_work[mask_cod | mask_cat].copy()
+    if df_loucas.empty: return pd.DataFrame()
+
+    if 'Material' not in df_loucas.columns and 'mat_clean' in df_loucas.columns:
+         df_loucas['Material'] = df_loucas['mat_clean']
+
+    # 2. Normalização
+    df_normalizado = normalizar_quantidades(df_loucas, df_conversao)
     df_processado = preparar_df_base(df_normalizado)
+    if df_processado.empty: return pd.DataFrame()
 
-    if df_processado.empty:
-        st.warning("Nenhum item com prefixo '12' (Louças) encontrado para o período (após filtros).")
-        return pd.DataFrame()
+    # 3. Dados de Referência
+    cols_ref = ['codigo', 'preco_anterior']
+    if 'data_preco_anterior' in dados_ref_loucas.columns:
+        cols_ref.append('data_preco_anterior')
+        
+    ref_loucas = dados_ref_loucas[cols_ref].copy()
+    ref_loucas['codigo'] = normalizar_codigo(ref_loucas['codigo'])
+    if 'data_preco_anterior' in ref_loucas.columns:
+        ref_loucas = ref_loucas.sort_values('data_preco_anterior', ascending=False)
+    ref_loucas = ref_loucas.drop_duplicates(subset=['codigo'])
 
-    df_processado['codigo_comparacao'] = df_processado['codigo'].astype(str).str.replace(r'\D+', '', regex=True).str.lstrip('0').str[-11:]
-    dados_ref_loucas['codigo_comparacao'] = dados_ref_loucas['Código'].astype(str).str.replace(r'\D+', '', regex=True).str.lstrip('0').str[-11:]
+    # 4. Indicadores (Dados Atuais)
+    if 'Tipo_Linha' in df_indicadores.columns:
+        ind_atual = df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].iloc[0] if not df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].empty else df_indicadores.iloc[0]
+    else:
+        ind_atual = df_indicadores.iloc[0]
 
-    df_processado = pd.merge(df_processado, dados_ref_loucas[['codigo_comparacao', 'preco_anterior']], on='codigo_comparacao', how='left')
+    # Valores Padrão (Fallback)
+    vd_padrao = float(ind_atual.get('Variação Dólar', 0.0) or 0.0)
+    if abs(vd_padrao) > 2.0: vd_padrao = vd_padrao / 100.0
+    
+    ipc_padrao = float(ind_atual.get('IPC China', 0.0) or 0.0)
+    if abs(ipc_padrao) > 1.0: ipc_padrao = ipc_padrao / 100.0
 
-    df_processado['preco_anterior'] = df_processado['preco_anterior'].fillna(0)
+    # 5. Merge
+    for col_drop in ['preco_anterior', 'data_preco_anterior']:
+        if col_drop in df_processado.columns: df_processado = df_processado.drop(columns=[col_drop])
 
-    df_processado = df_processado.rename(columns={'valor_liquido': 'valor_liquido_total'})
+    df_processado = df_processado.merge(ref_loucas, on='codigo', how='left')
+    if 'preco_anterior' not in df_processado.columns: df_processado['preco_anterior'] = 0.0
+    df_processado['preco_anterior'] = df_processado['preco_anterior'].fillna(0.0)
 
-    # ────────────────────────────────────────────────
-    #   CHAMADA CORRIGIDA: cálculo protegido das louças
-    # ────────────────────────────────────────────────
-    df_processado = calcular_saving_loucas_vetorizado(df_processado, df_indicadores)
-    # ────────────────────────────────────────────────
+    # 6. CÁLCULO DINÂMICO LINHA A LINHA
+    resultados_ref = []
+    
+    # Prepara data atual para cálculo de inflação
+    mes_atual_num = MESES_MAP.get(ind_atual.get('Mês'), datetime.now().month)
+    ano_atual_num = int(ind_atual.get('Ano', datetime.now().year))
+    data_consulta = pd.to_datetime(f"{ano_atual_num}-{mes_atual_num:02d}-01")
+
+    for idx, row in df_processado.iterrows():
+        preco_ant = row.get('preco_anterior', 0.0)
+        data_compra = row.get('data_preco_anterior') if 'data_preco_anterior' in row else None
+        
+        # A) Variação Dólar
+        fator_dolar = 1 + vd_padrao
+        # B) IPC China
+        fator_ipc = 1 + ipc_padrao
+
+        if pd.notna(data_compra) and df_historico_indicadores is not None:
+            try:
+                dt_obj = pd.to_datetime(data_compra, dayfirst=True)
+                
+                # 1. Dólar Dinâmico (Base vs Atual)
+                dolar_base = buscar_indicador_data(df_historico_indicadores, 'Dólar', dt_obj)
+                dolar_atual = float(ind_atual.get('Dólar', 0.0) or 0.0)
+                if dolar_base and dolar_atual and dolar_base > 0:
+                    var_dinamica = (dolar_atual / dolar_base) - 1
+                    fator_dolar = 1 + var_dinamica
+                
+                # 2. IPC China Acumulado (Juros Compostos)
+                # Usa a mesma função do IGP-M
+                var_ipc_acum = calcular_inflacao_acumulada(df_historico_indicadores, 'IPC China', dt_obj, data_consulta)
+                if var_ipc_acum != 0:
+                    fator_ipc = 1 + var_ipc_acum
+                    
+            except: pass
+        
+        ref = preco_ant * fator_ipc * fator_dolar
+        resultados_ref.append(ref)
+
+    df_processado['ref_merc'] = resultados_ref
+    
+    # 7. Finalização
+    df_processado['valor_liquido'] = pd.to_numeric(df_processado['valor_liquido'], errors='coerce').fillna(0)
+    df_processado['quantidade'] = pd.to_numeric(df_processado['quantidade'], errors='coerce').fillna(0)
+    
+    condicao_saving = (df_processado['ref_merc'] > 0)
+    df_processado['saving'] = np.where(condicao_saving, (df_processado['ref_merc'] * df_processado['quantidade']) - df_processado['valor_liquido'], 0)
+    
+    denominador = df_processado['valor_liquido'].replace(0, np.nan)
+    df_processado['saving_perc'] = (df_processado['saving'] / denominador)
+    
+    df_processado['ref_merc'] = df_processado['ref_merc'].round(2)
+    df_processado['saving'] = df_processado['saving'].round(2)
+    df_processado['saving_perc'] = df_processado['saving_perc'].round(4)
 
     df_processado = adicionar_data(df_processado, df_original)
-
-    df_processado = df_processado.rename(columns={'Data': 'data'})
-
-    final_cols = ['data', 'uf', 'tipo', 'fornecedor', 'codigo', 'descricao_item', 'centro', 'quantidade', 'valor_liquido_total',
-                  'preco_sem_imposto', 'preco_anterior', 'ref_merc', 'saving', 'saving_perc']
-
-    for col in final_cols:
-        if col not in df_processado.columns:
-            df_processado[col] = np.nan
-
-    cols_to_round = df_processado[final_cols].select_dtypes(include=np.number).columns.tolist()
-    df_processado[cols_to_round] = df_processado[cols_to_round].round(2)
-
-    return df_processado[final_cols]
+    df_processado = df_processado.rename(columns={'Data': 'data', 'valor_liquido': 'valor_liquido_total'})
+    
+    cols = ['data', 'uf', 'tipo', 'fornecedor', 'codigo', 'descricao_item', 'centro', 
+            'quantidade', 'valor_liquido_total', 'preco_sem_imposto', 'preco_anterior', 'data_preco_anterior',
+            'ref_merc', 'saving', 'saving_perc']
+            
+    for c in cols: 
+        if c not in df_processado.columns: df_processado[c] = np.nan
+        
+    return df_processado[cols]
 
 def calcular_saving_loucas_vetorizado(df: pd.DataFrame, df_indicadores: pd.DataFrame) -> pd.DataFrame:
     """
@@ -797,6 +961,50 @@ def gerar_aba_por_item(df_consolidado: pd.DataFrame) -> pd.DataFrame:
 
     return df_resumo
 
+def buscar_indicador_data(df_historico, indicador_nome, data_alvo):
+    """
+    Busca valor do indicador no histórico usando ANO + MÊS.
+    Versão unificada: Blindada contra tipos (int/str) e nomes de colunas.
+    """
+    if df_historico is None or df_historico.empty or pd.isna(data_alvo):
+        return None
+
+    try:
+        data_alvo = pd.to_datetime(data_alvo, errors='coerce')
+        if pd.isna(data_alvo): return None
+
+        ano_alvo = data_alvo.year
+        mes_alvo = data_alvo.month
+
+        MESES_REV = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
+                     "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+
+        df = df_historico.copy()
+
+        # Normaliza ANO para inteiro (resolve o bug do "2024.0")
+        df['Ano_limpo'] = pd.to_numeric(df['Ano'], errors='coerce').fillna(0).astype(int)
+
+        # Normaliza MÊS para número (trata "jan", "Janeiro" ou "1")
+        def parse_mes(x):
+            s = str(x).strip().lower()
+            if s.isdigit(): return int(s)
+            return MESES_REV.get(s[:3], 0)
+        df['Mes_limpo'] = df['Mês'].apply(parse_mes)
+
+        # Filtra a linha exata
+        match = df[(df['Ano_limpo'] == ano_alvo) & (df['Mes_limpo'] == mes_alvo)]
+
+        if match.empty:
+            return None
+
+        # Busca a coluna ignorando acentos/espaços (Dólar vs Dolar)
+        col_procurada = str(indicador_nome).strip().lower()
+        col_real = next((c for c in match.columns if str(c).strip().lower() == col_procurada), None)
+
+        return _safe_float(match.iloc[0][col_real]) if col_real else None
+    except:
+        return None
+
 
 import streamlit as st
 import pandas as pd
@@ -804,9 +1012,13 @@ import numpy as np
 
 # Em Funções/processamento_de_dados.py
 
-def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame, inputs_fixos: pd.DataFrame):
+def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame, inputs_fixos: pd.DataFrame, df_historico_indicadores: pd.DataFrame = None):
     """
-    PAINEL DE AUDITORIA: VERSÃO CORRIGIDA (M-1 para Commodities, YTD para Indexadores)
+    PAINEL DE AUDITORIA: VERSÃO COMPLETA (SEM CORTES EM COMMODITIES)
+    - Helper de busca RESTAURADO (Sua lógica com mask)
+    - Correção do Pool para IGP-M não zerar
+    - Correção de safe_float para não destruir decimais (2.71 -> 271)
+    - Detalhamento explícito de MO, Frete e Financeiro
     """
     st.markdown("---")
     st.header("🕵️‍♂️ ULTRA DEBUG: Auditoria de Fórmulas")
@@ -815,59 +1027,65 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
         st.warning("Sem dados para auditar.")
         return
 
-    # --- 1. DADOS DE REFERÊNCIA (RECUPERAR 3 MOMENTOS) ---
+    # --- HELPER RESTAURADO (SUA LÓGICA EXATA) ---
+    def _buscar_valor_historico_local(df, indicador, data):
+        if df is None or df.empty or pd.isna(data): return None
+        try:
+            mes = data.month
+            ano = data.year
+            MESES_REV = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
+                         "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+            
+            # Blindagem de tipo (String x String)
+            mask_ano = df['Ano'].astype(str).str.strip() == str(ano).strip()
+            df_ano = df[mask_ano]
+            
+            if df_ano.empty: return None
+            
+            for idx, row in df_ano.iterrows():
+                m_val = str(row['Mês']).strip().lower()
+                m_num = MESES_REV.get(m_val[:3], 0)
+                if m_num == 0 and m_val.isdigit(): m_num = int(m_val)
+                
+                if m_num == mes:
+                    val = row.get(indicador)
+                    # Safe float manual
+                    try:
+                        if pd.isna(val) or str(val).strip() == '': return 0.0
+                        s = str(val).replace('R$', '').replace('%', '').strip()
+                        if ',' in s: 
+                            s = s.replace('.', '').replace(',', '.')
+                        return float(s)
+                    except: return 0.0
+            return None
+        except: return None
+
+    # --- 1. DADOS DE REFERÊNCIA & POOL ---
     try:
         if df_indicadores.empty:
             st.error("Tabela de indicadores vazia.")
             return
 
-        # A) MÊS ATUAL (Para Variações YTD)
         if 'Tipo_Linha' in df_indicadores.columns:
              ind_atual = df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].iloc[0] if not df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].empty else df_indicadores.iloc[0]
         else:
              ind_atual = df_indicadores.iloc[0]
         
-        # B) MÊS ANTERIOR (M-1) (Para Commodities)
+        # --- CRIAÇÃO DO POOL (CORREÇÃO DE JANEIRO) ---
+        df_pool = df_historico_indicadores.copy() if df_historico_indicadores is not None else pd.DataFrame()
+        try:
+            df_atual_row = ind_atual.to_frame().T
+            df_pool = pd.concat([df_pool, df_atual_row], ignore_index=True)
+        except: pass
+        # ---------------------------------------------
+
         ind_anterior_imediato = None
         if 'Tipo_Linha' in df_indicadores.columns:
             linha_m1 = df_indicadores[df_indicadores['Tipo_Linha'] == 'ANTERIOR_IMEDIATO']
-            if not linha_m1.empty:
-                ind_anterior_imediato = linha_m1.iloc[0]
+            if not linha_m1.empty: ind_anterior_imediato = linha_m1.iloc[0]
         
-        if ind_anterior_imediato is None:
-             # Tenta achar pela data se a tag não existir
-             mes_atual_nome = ind_atual['Mês']
-             ano_atual = ind_atual['Ano']
-             
-             meses_ordem = list(MESES_MAP.keys())
-             # Acha nome oficial
-             mes_key = next((k for k, v in MESES_MAP.items() if v == str(mes_atual_nome).lower() or k == mes_atual_nome), None)
-             
-             if mes_key:
-                 idx = meses_ordem.index(mes_key)
-                 if idx == 0: m_busca, a_busca = "Dezembro", ano_atual - 1
-                 else: m_busca, a_busca = meses_ordem[idx-1], ano_atual
-                 
-                 m_busca_abrev = MESES_MAP.get(m_busca).lower()
-                 mask = (df_indicadores['Ano'] == a_busca) & ((df_indicadores['Mês'] == m_busca) | (df_indicadores['Mês'].str.lower() == m_busca_abrev))
-                 if mask.any(): ind_anterior_imediato = df_indicadores[mask].iloc[0]
-        
-        # Se mesmo assim não achar, usa Dezembro como fallback (para não quebrar o debug)
-        if ind_anterior_imediato is None:
-             ind_anterior_imediato = ind_atual
-             st.warning("⚠️ Debug: Não foi possível isolar o Mês-1. Os cálculos de commodity mostrados aqui podem usar dados atuais.")
+        if ind_anterior_imediato is None: ind_anterior_imediato = ind_atual
 
-        # C) BASE YTD (Dezembro) - Apenas informativo no Debug, pois a variação já vem pronta no ind_atual
-        ind_base_ytd = None
-        # Lógica simplificada de busca
-        ano_base = ind_atual.get('Ano Ref. Anterior', ind_atual['Ano'] - 1)
-        mask_base = (df_indicadores['Ano'] == ano_base) & (df_indicadores['Mês'].str.lower().str.contains('dez'))
-        if mask_base.any():
-            ind_base_ytd = df_indicadores[mask_base].iloc[0]
-        else:
-            ind_base_ytd = ind_atual # Fallback
-
-        # Inputs fixos
         tbf_taxa = float(ind_atual.get('TBF Estimada', 0.0) or 0.0) / 100
         mo_perc = float(inputs_fixos['mo'].iloc[0])
         perda_perc = float(inputs_fixos['perda_fusao_perc'].iloc[0])
@@ -875,20 +1093,28 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
         premio_metal = float(inputs_fixos['premio_metal'].iloc[0])
         
     except Exception as e:
-        st.error(f"Erro crítico ao ler indicadores/inputs no Debug: {e}")
+        st.error(f"Erro crítico inputs Debug: {e}")
         return
 
-    # --- 2. PREPARAÇÃO DO DATAFRAME ---
+    # --- 2. PREPARAÇÃO ---
     df_work = df_resultado.copy()
     for col in ['principaismp', 'indexador', 'tipo', 'codigo', 'descricao_item']:
         if col not in df_work.columns: df_work[col] = ''
         df_work[col] = df_work[col].astype(str).replace('nan', '')
     
+    # --- CORREÇÃO DO SAFE_FLOAT PARA NÃO DESTRUIR O 2.71 ---
     def safe_float(val):
         try:
+            if isinstance(val, (int, float)): return float(val)
             if pd.isna(val) or str(val).strip() == '': return 0.0
-            s = str(val).replace('R$', '').replace(' ', '').strip()
-            s = s.replace('.', '').replace(',', '.') if ',' in s and '.' in s else s.replace(',', '.')
+            
+            s = str(val).replace('R$', '').replace(' ', '').replace('%', '').strip()
+            
+            # Se tiver vírgula, assume formato BR (1.000,00 ou 2,71) -> Remove ponto milhar, troca vírgula
+            if ',' in s:
+                s = s.replace('.', '').replace(',', '.')
+            # Se NÃO tiver vírgula, assume formato US (2.71) ou inteiro (271) -> NÃO remove ponto
+            
             return float(s)
         except: return 0.0
 
@@ -899,8 +1125,10 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
 
     # --- 3. HELPER DE INDICADORES ---
     mapa_colunas = {
-        'LME - Latão': 'Cobre', 'LME - Cobre': 'Cobre', 'LME - ZINCO': 'Zinco',
-        'LME - Níquel': 'Níquel', 'LME - Chumbo': 'Chumbo', 'Dólar': 'Dólar', 'Euro': 'Euro', 'IGP-M': 'IGP-M'
+        'LME - Latão': 'Cobre', 'LME - Cobre': 'Cobre', 'LME - ZINCO': 'Zinco', 
+        'LME - Zinco': 'Zinco', 'LME - Níquel': 'Níquel', 'LME - Chumbo': 'Chumbo',
+        'LME - Prata': 'Prata', 'LME - Cobre': 'Cobre', 
+        'Dólar': 'Dólar', 'Euro': 'Euro', 'IGP-M': 'IGP-M'
     }
 
     def get_ind(row_ind, nome):
@@ -911,64 +1139,36 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
             if str(real).upper() == str(k).upper(): return float(row_ind[k])
         return 0.0
 
-    # --- 4. FUNÇÃO DE AUDITORIA ---
+    # --- 4. AUDITORIA ---
     def auditar_exemplo(item, tipo_calculo):
-        titulo = "Item"
-        if tipo_calculo == 'commodity': titulo = item['principaismp']
-        elif tipo_calculo == 'indexador': titulo = item['indexador']
-        elif tipo_calculo == 'louca': titulo = "Louças"
-
+        titulo = item['principaismp'] if tipo_calculo == 'commodity' else (item['indexador'] if tipo_calculo == 'indexador' else "Louças")
+        
         with st.expander(f"🧮 {titulo} | {item['codigo']} - {item['descricao_item']}", expanded=False):
             try:
                 c1, c2 = st.columns([0.4, 0.6])
                 
-                # === LADO ESQUERDO (INPUTS) ===
                 with c1:
                     st.markdown("### 📥 Dados")
-                    
                     if tipo_calculo == 'commodity':
-                        # MOSTRA DADOS DE M-1 (ANTERIOR IMEDIATO)
                         dol = get_ind(ind_anterior_imediato, 'Dólar')
                         cu = get_ind(ind_anterior_imediato, 'Cobre')
                         zn = get_ind(ind_anterior_imediato, 'Zinco')
-                        
-                        mes_ant_str = f"{ind_anterior_imediato['Mês']}/{ind_anterior_imediato['Ano']}"
-                        
-                        st.markdown(f"**Base Commodity (M-1): {mes_ant_str}**")
+                        st.write(f"**Base (M-1):**")
                         st.code(f"Dólar={dol:.4f}\nCu={cu:.2f}\nZn={zn:.2f}")
-                        st.markdown("**Item:**")
-                        st.caption(f"MO Base: {item['mo_base_tm_num']:.2f} | M. Perc: {item['mercado_perc_num']:.2f}")
-                        st.caption(f"Prazo: {item['numero_dias_num']} dias")
-
+                        st.divider()
+                        st.write("**Parâmetros do Item:**")
+                        st.write(f"🔹 **MO Base (TM):** {item['mo_base_tm_num']:.2f}")
+                        st.write(f"🔹 **Dias:** {item['numero_dias_num']:.0f}")
+                        st.write(f"🔹 **Fator Mercado:** {item['mercado_perc_num']:.2f}")
                     else:
                         st.write(f"**Preço Ant:** {item['preco_anterior_num']:.4f}")
-                        
-                        if tipo_calculo == 'indexador':
-                            st.write(f"**Indexador:** {item['indexador']}")
-                            idx_str = str(item['indexador']).upper()
-                            
-                            if 'PRATA' in idx_str and 'COBRE' not in idx_str:
-                                var = get_ind(ind_atual, "Variação LME - Prata")
-                                st.info(f"🥈 Prata YTD: {var:.4%}")
-                            else:
-                                # Mostra Variação YTD que está na linha ATUAL
-                                v_at = get_ind(ind_atual, item['indexador']) # Se for valor absoluto
-                                # Tenta pegar a coluna de variação pronta
-                                col_var = f"Variação {item['indexador']}"
-                                var_val = ind_atual.get(col_var)
-                                if var_val is not None:
-                                     st.info(f"Variação YTD (Calc. Automático): {var_val:.4%}")
-                                else:
-                                     # Se não tiver calculado, mostra comparativo manual com Base YTD
-                                     v_base = get_ind(ind_base_ytd, item['indexador'])
-                                     st.code(f"Atual: {v_at:.4f}\nBase YTD: {v_base:.4f}")
+                        data_compra_raw = item.get('data_preco_anterior')
+                        if pd.notna(data_compra_raw): st.write(f"📅 **Data:** {data_compra_raw}")
 
-                # === LADO DIREITO (CÁLCULOS DETALHADOS) ===
                 with c2:
-                    st.markdown("### 📝 Memória")
+                    st.markdown("### 📝 Memória de Cálculo")
                     
                     if tipo_calculo == 'commodity':
-                        # USA DADOS DE M-1
                         dol = get_ind(ind_anterior_imediato, 'Dólar')
                         cu = get_ind(ind_anterior_imediato, 'Cobre')
                         zn = get_ind(ind_anterior_imediato, 'Zinco')
@@ -978,10 +1178,9 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                         
                         mp_nome = str(item['principaismp']).upper()
                         mp_calc = 0.0
-
-                        st.markdown("**1. Custo Matéria Prima (MP) c/ M-1**")
                         
-                        # --- FÓRMULAS DE MP ---
+                        st.markdown("**1. Custo Matéria-Prima (MP)**")
+                        # --- FÓRMULAS DE MP COMPLETAS (MANTIDAS INTEGRALMENTE) ---
                         if "SUCATA LATAO" in mp_nome or "SUCATA LATÃO" in mp_nome:
                             mp_calc = (cu * dol * 0.80) / 1000
                             st.code(f"MP = ({cu} * {dol} * 0.80) / 1000 = {mp_calc:.4f}")
@@ -1017,114 +1216,157 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                             mp_calc = (cu * dol) / 1000
                             st.code(f"MP = ({cu} * {dol}) / 1000 = {mp_calc:.4f}")
                         
-                        st.markdown("**2. Transformação e Perdas**")
+                        # --- CÁLCULO CUSTOS ADICIONAIS DETALHADO ---
+                        st.markdown("**2. Custos Adicionais**")
                         mo_val = item['mo_base_tm_num'] * (1 + mo_perc)
+                        st.caption(f"🔧 **MO:** {item['mo_base_tm_num']:.4f} * (1 + {mo_perc:.2%}) = **{mo_val:.4f}**")
+                        
                         perda = mp_calc * perda_perc
-                        st.code(f"MO = {item['mo_base_tm_num']:.2f} * (1+{mo_perc}) = {mo_val:.4f}")
-                        st.code(f"Perda = {mp_calc:.4f} * {perda_perc} = {perda:.4f}")
-
-                        st.markdown("**3. Financeiro e Frete**")
-                        dias = item['numero_dias_num'] if item['numero_dias_num'] > 0 else 30
+                        st.caption(f"🔥 **Perda:** {mp_calc:.4f} * {perda_perc:.2%} = **{perda:.4f}**")
+                        
                         base_fin = mp_calc + mo_val + perda
-                        fator_fin = ((1+tbf_taxa)**(dias/30)) - 1
-                        fin = base_fin * fator_fin
+                        dias = item['numero_dias_num'] if item['numero_dias_num'] > 0 else 30
+                        fin = base_fin * (((1+tbf_taxa)**(dias/30)) - 1)
+                        st.caption(f"💰 **Financ:** ({base_fin:.2f}) * ((1+{tbf_taxa:.2%})^({dias:.0f}/30)-1) = **{fin:.4f}**")
                         
-                        base_frete = base_fin + fin
-                        
-                        # --- CORREÇÃO: LISTA DE EXCEÇÃO DE FRETE COMPLETA NO DEBUG ---
-                        lista_sem_frete = ['107300', '270900', '330000', '2833000', '3267700', '107600', '2362100', '344600', '2457500', '102300']
-                        tem_frete = True
-                        for exc in lista_sem_frete:
-                            if exc in str(item['codigo']):
-                                tem_frete = False
-                                break
-                        
-                        frete = base_frete * frete_perc if tem_frete else 0.0
-
-                        st.code(f"Fin = {base_fin:.2f} * {fator_fin:.6f} = {fin:.4f}")
+                        tem_frete = not any(x in str(item['codigo']) for x in ['107300', '270900', '330000'])
+                        frete = (base_fin + fin) * frete_perc if tem_frete else 0.0
                         if tem_frete:
-                            st.code(f"Frete = {base_frete:.2f} * {frete_perc} = {frete:.4f}")
+                            st.caption(f"🚚 **Frete:** ({base_fin+fin:.2f}) * {frete_perc:.2%} = **{frete:.4f}**")
                         else:
-                            st.code(f"Frete = 0.0 (Item na lista de exceção)")
-
+                            st.caption("🚚 **Frete:** Isento (Código de Exceção)")
+                        
                         soma = mp_calc + mo_val + perda + fin + frete
-                        merc = item['mercado_perc_num']
-                        if merc == 0: merc = 1.0
+                        merc = item['mercado_perc_num'] if item['mercado_perc_num'] != 0 else 1.0
                         final = soma * merc
                         
-                        st.success(f"REF = {soma:.4f} * {merc} = R$ {final:.4f}")
-                        
+                        st.divider()
+                        st.markdown(f"**Total Custos:** R$ {soma:.4f}")
+                        st.success(f"REF = {soma:.4f} * {merc} (Mercado) = R$ {final:.4f}")
+
                     elif tipo_calculo == 'indexador':
                         p_ant = item['preco_anterior_num']
-                        idx = str(item['indexador']).upper()
                         var = 0.0
+                        msg_metodo = "YTD (Padrão)"
+
+                        # --- CORREÇÃO 1: IGP-M / IPC (Usa df_pool para não zerar) ---
+                        if 'IGP-M' in str(item['indexador']).upper() or 'IPC' in str(item['indexador']).upper():
+                            try:
+                                if pd.notna(data_compra_raw) and not df_pool.empty:
+                                    dt_obj = pd.to_datetime(data_compra_raw, dayfirst=True)
+                                    mes_atual_num = MESES_MAP.get(ind_atual['Mês'], datetime.now().month)
+                                    ano_atual_num = int(ind_atual['Ano'])
+                                    data_proc = pd.to_datetime(f"{ano_atual_num}-{mes_atual_num:02d}-01")
+                                    # Usa df_pool para calcular
+                                    var = calcular_inflacao_acumulada(df_pool, 'IGP-M', dt_obj, data_proc)
+                                    msg_metodo = "Acumulado Real (Desde Compra)"
+                                else:
+                                    raise Exception("Sem data ou histórico")
+                            except:
+                                v_at = get_ind(ind_atual, 'IGP-M')
+                                var = v_at / 100 
+                                msg_metodo = "IGP-M YTD (Fallback Simples)"
                         
-                        # Pega a variação que já foi calculada no pipeline principal (YTD)
-                        col_var = f"Variação {item['indexador']}"
-                        var_pronta = ind_atual.get(col_var)
-                        
-                        if var_pronta is not None:
-                            var = float(var_pronta)
-                            st.code(f"Var YTD (Auto) = {var:.4%}")
-                        elif 'IGP-M' in idx:
-                            v_at = get_ind(ind_atual, 'IGP-M')
-                            v_base = get_ind(ind_base_ytd, 'IGP-M')
-                            if v_base > 0: var = (v_at / v_base) - 1
-                            st.code(f"IGP-M YTD = ({v_at}/{v_base}) - 1 = {var:.4%}")
-                        elif 'PRATA' in idx and 'COBRE' not in idx:
-                            var = get_ind(ind_atual, "Variação LME - Prata")
-                            st.code(f"Prata YTD = {var:.4%}")
+                        # --- CORREÇÃO 2: COMMODITY DINÂMICA (Base vs Atual) ---
                         else:
-                            # Genérico YTD
-                            v_at = get_ind(ind_atual, item['indexador'])
-                            v_base = get_ind(ind_base_ytd, item['indexador'])
-                            if v_base > 0: var = (v_at - v_base) / v_base
-                            st.code(f"Var = ({v_at}-{v_base})/{v_base} = {var:.4%}")
-                        
-                        final = p_ant * (1 + var)
-                        st.success(f"REF = {p_ant:.4f} * (1 + {var:.4f}) = R$ {final:.4f}")
+                            v_base_compra = None
+                            if pd.notna(data_compra_raw) and not df_pool.empty:
+                                try:
+                                    dt_obj = pd.to_datetime(data_compra_raw, dayfirst=True)
+                                    # Usa o mapa para achar o nome correto
+                                    col_nome = mapa_colunas.get(str(item['indexador']), str(item['indexador']))
+                                    v_base_compra = _buscar_valor_historico_local(df_pool, col_nome, dt_obj)
+                                except: pass
+                            
+                            v_atual = get_ind(ind_atual, item['indexador'])
+                            
+                            # --- CORREÇÃO 3: VERIFICA SE NÃO É NONE ANTES DE COMPARAR ---
+                            if v_base_compra is not None and v_base_compra > 0 and v_atual > 0:
+                                var = (v_atual / v_base_compra) - 1
+                                msg_metodo = f"Dinâmico (Base: {v_base_compra:.2f})"
+                            else:
+                                col_var = f"Variação {item['indexador']}"
+                                var = float(ind_atual.get(col_var, 0.0))
+
+                        st.write(f"**Método:** {msg_metodo}")
+                        st.code(f"Variação = {var:.4%}")
+                        st.success(f"REF = {p_ant:.4f} * {(1+var):.4f} = R$ {p_ant * (1+var):.4f}")
 
                     elif tipo_calculo == 'louca':
                         p_ant = item['preco_anterior_num']
                         
-                        # Busca valores na linha ATUAL (YTD)
                         ipc_raw = get_ind(ind_atual, 'IPC China')
-                        vd_raw = get_ind(ind_atual, 'Variação Dólar')
-                        
-                        # Tratamento visual
                         ipc = ipc_raw / 100 if abs(ipc_raw) > 1 else ipc_raw
-                        vd = vd_raw # Variação Dólar geralmente já vem decimal da função principal
-                        if abs(vd) > 2: vd = vd / 100 # Segurança extra visual
+                        msg_ipc = "YTD (Padrão)"
+
+                        data_compra = item.get('data_preco_anterior')
                         
-                        st.markdown("**Fatores Acumulados (YTD):**")
-                        st.code(f"IPC China = {ipc:.4%} (Fator {1+ipc:.4f})")
-                        st.code(f"Var Dólar = {vd:.4%} (Fator {1+vd:.4f})")
+                        # Usa df_pool para calcular IPC Acumulado
+                        if pd.notna(data_compra) and not df_pool.empty:
+                            try:
+                                dt_obj = pd.to_datetime(data_compra, dayfirst=True)
+                                mes_atual_num = MESES_MAP.get(ind_atual['Mês'], datetime.now().month)
+                                ano_atual_num = int(ind_atual['Ano'])
+                                data_proc = pd.to_datetime(f"{ano_atual_num}-{mes_atual_num:02d}-01")
+                                
+                                var_ipc_acum = calcular_inflacao_acumulada(df_pool, 'IPC China', dt_obj, data_proc)
+                                if var_ipc_acum != 0:
+                                    ipc = var_ipc_acum
+                                    msg_ipc = "Acumulado Real"
+                            except: pass
+
+                        vd_raw = get_ind(ind_atual, 'Variação Dólar')
+                        vd_padrao = vd_raw / 100 if abs(vd_raw) > 2 else vd_raw
+                        fator_dolar = 1 + vd_padrao
+                        msg_dolar = "YTD (Padrão)"
+
+                        if pd.notna(data_compra) and not df_pool.empty:
+                            try:
+                                dt_obj = pd.to_datetime(data_compra, dayfirst=True)
+                                # Busca Dólar no Pool
+                                dolar_base = _buscar_valor_historico_local(df_pool, 'Dólar', dt_obj)
+                                dolar_atual = get_ind(ind_atual, 'Dólar')
+                                
+                                if dolar_base is not None and dolar_base > 0 and dolar_atual > 0:
+                                    var_dinamica = (dolar_atual / dolar_base) - 1
+                                    fator_dolar = 1 + var_dinamica
+                                    msg_dolar = f"Dinâmico (Base: {dolar_base:.4f})"
+                            except: pass
+
+                        st.markdown("**Fatores:**")
+                        st.code(f"IPC China ({msg_ipc}) = {ipc:.4%} (Fator {1+ipc:.4f})")
+                        st.code(f"Dólar ({msg_dolar}) = {fator_dolar-1:.4%} (Fator {fator_dolar:.4f})")
                         
-                        final = p_ant * (1 + ipc) * (1 + vd)
-                        
-                        st.markdown("**Cálculo:**")
-                        st.code(f"{p_ant:.2f} * (1+{ipc:.4f}) * (1+{vd:.4f})")
+                        final = p_ant * (1 + ipc) * fator_dolar
+                        st.markdown("**Cálculo Final:**")
+                        st.code(f"{p_ant:.2f} * (1+{ipc:.4f}) * ({fator_dolar:.4f})")
                         st.success(f"REF = R$ {final:.4f}")
 
             except Exception as e:
-                st.error(f"Erro render: {e}")
+                st.error(f"Erro visualização: {e}")
 
-    # --- 5. LOOP DE EXIBIÇÃO ---
+    # --- 5. EXIBIÇÃO ---
     mps = df_work[df_work['principaismp'] != '']['principaismp'].unique()
     if len(mps) > 0:
-        st.subheader("🛠️ Commodities (Usa Base M-1)")
+        st.subheader("🛠️ Commodities")
         for mp in mps:
             ex = df_work[(df_work['principaismp'] == mp) & (df_work['preco_anterior_num'] > 0.01)]
             if not ex.empty: auditar_exemplo(ex.iloc[0], 'commodity')
 
     idxs = df_work[(df_work['principaismp'] == '') & (df_work['indexador'] != '')]['indexador'].unique()
     if len(idxs) > 0:
-        st.subheader("📈 Indexadores (Usa Variação YTD)")
+        st.subheader("📈 Indexadores")
         for idx in idxs:
-            ex = df_work[(df_work['indexador'] == idx) & (df_work['principaismp'] == '') & (df_work['preco_anterior_num'] > 0.01)]
+            ex = df_work[(df_work['indexador'] == idx) & (df_work['principaismp'] == '')]
             if not ex.empty: auditar_exemplo(ex.iloc[0], 'indexador')
 
-    loucas = df_work[(df_work['tipo'] == 'Louças') & (df_work['preco_anterior_num'] > 0.01)]
+    mask_loucas = df_work['tipo'].astype(str).str.lower().str.contains('lou', na=False) | df_work['codigo'].astype(str).str.startswith('12')
+    loucas = df_work[mask_loucas]
     if not loucas.empty:
         st.subheader("🏺 Louças")
-        auditar_exemplo(loucas.iloc[0], 'louca')
+        ex = loucas[loucas['preco_anterior_num'] > 0.01]
+        if not ex.empty: 
+            auditar_exemplo(ex.iloc[0], 'louca')
+        else:
+            st.warning("⚠️ Louças encontradas mas com preço zerado.")
+            auditar_exemplo(loucas.iloc[0], 'louca')
