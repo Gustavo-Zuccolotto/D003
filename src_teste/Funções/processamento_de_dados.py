@@ -282,13 +282,23 @@ def obter_indicadores(df_indicadores: pd.DataFrame):
     """Obtém as linhas de indicadores, retornando uma mensagem de aviso em caso de fallback."""
     atual = df_indicadores.iloc[0]
     mes_anterior_sigla = atual.get('Mês Ref. Anterior', '').lower()
-    ano_anterior = atual.get('Ano Ref. Anterior', 0)
+    
+    # Garante int na conversão para evitar o erro do .0
+    try:
+        ano_anterior = int(float(atual.get('Ano Ref. Anterior', 0)))
+    except:
+        ano_anterior = 0
+
     anterior_df = df_indicadores[
         (df_indicadores['Ano'] == ano_anterior) & 
         (df_indicadores['Mês'].str.lower() == mes_anterior_sigla)
     ]
+    
     if anterior_df.empty:
-        mensagem = f"Indicadores do mês anterior ({mes_anterior_sigla}/{ano_anterior}) não encontrados. Usando dados do mês atual como fallback."
+        # --- ALTERAÇÃO AQUI: Mudei a mensagem para None ---
+        mensagem = None 
+        # A lógica de fallback continua funcionando (retorna 'atual' duas vezes), 
+        # mas sem avisar o usuário.
         return atual, atual, mensagem
     
     return atual, anterior_df.iloc[0], None
@@ -1007,9 +1017,42 @@ def buscar_indicador_data(df_historico, indicador_nome, data_alvo):
         return None
 
 
-import streamlit as st
-import pandas as pd
-import numpy as np
+def calcular_kpis_do_mes(df_mes: pd.DataFrame) -> dict:
+    """
+    Recebe um DataFrame JÁ FILTRADO para um mês e calcula os KPIs mensais.
+    Esta é a função central para garantir consistência nos cálculos.
+    """
+    kpis = {}
+    
+    df_mes['saving'] = pd.to_numeric(df_mes['saving'], errors='coerce').fillna(0)
+    df_mes['saving_perc'] = pd.to_numeric(df_mes['saving_perc'], errors='coerce').fillna(0)
+    df_mes['ref_merc'] = pd.to_numeric(df_mes['ref_merc'], errors='coerce').fillna(0)
+
+    kpis['valor_total_saving'] = df_mes['saving'].sum()
+    kpis['valor_total_consolidado'] = df_mes['valor_liquido_total'].sum()
+    kpis['quantidade_total'] = df_mes['quantidade'].sum()
+
+    df_com_saving = df_mes[df_mes['saving'] != 0]
+    kpis['media_saving_perc'] = df_com_saving['saving_perc'].mean() if not df_com_saving.empty else 0
+
+    if kpis['quantidade_total'] > 0:
+        kpis['preco_medio_global'] = kpis['valor_total_consolidado'] / kpis['quantidade_total']
+    else:
+        kpis['preco_medio_global'] = 0
+
+    total_itens = df_mes.shape[0]
+    itens_com_referencia = (df_mes['ref_merc'] != 0).sum()
+
+    kpis['itens_total'] = total_itens
+    kpis['itens_com_saving'] = itens_com_referencia 
+    kpis['itens_sem_saving'] = total_itens - itens_com_referencia
+
+    if total_itens > 0:
+        kpis['indice_confiabilidade'] = (itens_com_referencia / total_itens) * 100
+    else:
+        kpis['indice_confiabilidade'] = 0
+        
+    return kpis
 
 # Em Funções/processamento_de_dados.py
 
@@ -1020,6 +1063,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
     - Correção do Pool para IGP-M não zerar
     - Correção de safe_float para não destruir decimais (2.71 -> 271)
     - Detalhamento explícito de MO, Frete e Financeiro
+    - CORREÇÃO: Replicação exata das regras de exceção (Zinco/Níquel) do cálculo principal.
     """
     st.markdown("---")
     st.header("🕵️‍♂️ ULTRA DEBUG: Auditoria de Fórmulas")
@@ -1217,25 +1261,54 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                             mp_calc = (cu * dol) / 1000
                             st.code(f"MP = ({cu} * {dol}) / 1000 = {mp_calc:.4f}")
                         
+                        # --- DEFINIÇÃO DAS REGRAS DE EXCEÇÃO (IGUAL AO CÁLCULO PRINCIPAL) ---
+                        lista_zinco_clean = [
+                            '270900', '330000', '2833000', '3267700', 
+                            '107600', '2362100', '344600', '2457500', '102300',
+                            '11033511006'
+                        ]
+                        lista_sem_frete_apenas = ['107300']
+
+                        is_zinco_mp = "ZINCO" in mp_nome
+                        is_codigo_clean = any(c in str(item['codigo']) for c in lista_zinco_clean)
+                        
+                        # Regra Limpa: Zera MO, Perda e Frete
+                        is_regra_limpa = is_zinco_mp or is_codigo_clean 
+                        
+                        # Regra Sem Frete: Zera só Frete
+                        is_sem_frete = any(c in str(item['codigo']) for c in lista_sem_frete_apenas)
+
                         # --- CÁLCULO CUSTOS ADICIONAIS DETALHADO ---
                         st.markdown("**2. Custos Adicionais**")
-                        mo_val = item['mo_base_tm_num'] * (1 + mo_perc)
-                        st.caption(f"🔧 **MO:** {item['mo_base_tm_num']:.4f} * (1 + {mo_perc:.2%}) = **{mo_val:.4f}**")
                         
-                        perda = mp_calc * perda_perc
-                        st.caption(f"🔥 **Perda:** {mp_calc:.4f} * {perda_perc:.2%} = **{perda:.4f}**")
+                        # MO
+                        if is_regra_limpa:
+                            mo_val = 0.0
+                            st.caption(f"🔧 **MO:** Isento (Regra Zinco/Clean)")
+                        else:
+                            mo_val = item['mo_base_tm_num'] * (1 + mo_perc)
+                            st.caption(f"🔧 **MO:** {item['mo_base_tm_num']:.4f} * (1 + {mo_perc:.2%}) = **{mo_val:.4f}**")
+                        
+                        # Perda
+                        if is_regra_limpa:
+                            perda = 0.0
+                            st.caption(f"🔥 **Perda:** Isento (Regra Zinco/Clean)")
+                        else:
+                            perda = mp_calc * perda_perc
+                            st.caption(f"🔥 **Perda:** {mp_calc:.4f} * {perda_perc:.2%} = **{perda:.4f}**")
                         
                         base_fin = mp_calc + mo_val + perda
                         dias = item['numero_dias_num'] if item['numero_dias_num'] > 0 else 30
                         fin = base_fin * (((1+tbf_taxa)**(dias/30)) - 1)
                         st.caption(f"💰 **Financ:** ({base_fin:.2f}) * ((1+{tbf_taxa:.2%})^({dias:.0f}/30)-1) = **{fin:.4f}**")
                         
-                        tem_frete = not any(x in str(item['codigo']) for x in ['107300', '270900', '330000'])
-                        frete = (base_fin + fin) * frete_perc if tem_frete else 0.0
-                        if tem_frete:
-                            st.caption(f"🚚 **Frete:** ({base_fin+fin:.2f}) * {frete_perc:.2%} = **{frete:.4f}**")
+                        # Frete (Zerado se for Regra Limpa OU Regra Sem Frete)
+                        if is_regra_limpa or is_sem_frete:
+                            frete = 0.0
+                            st.caption(f"🚚 **Frete:** Isento (Regra Exceção)")
                         else:
-                            st.caption("🚚 **Frete:** Isento (Código de Exceção)")
+                            frete = (base_fin + fin) * frete_perc
+                            st.caption(f"🚚 **Frete:** ({base_fin+fin:.2f}) * {frete_perc:.2%} = **{frete:.4f}**")
                         
                         soma = mp_calc + mo_val + perda + fin + frete
                         merc = item['mercado_perc_num'] if item['mercado_perc_num'] != 0 else 1.0

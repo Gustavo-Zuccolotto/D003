@@ -9,25 +9,26 @@ from openpyxl import load_workbook
 import locale
 
 # Módulos refatorados
-from Funções.processamento_de_dados import processar_itens_refatorado, processar_loucas_refatorado, obter_indicadores, exibir_ultra_debug
+from Funções.processamento_de_dados import (
+    processar_itens_refatorado, processar_loucas_refatorado, obter_indicadores, 
+    exibir_ultra_debug, enriquecer_com_compradores, calcular_kpis_do_mes
+)
+
 from Funções.manipulação_de_arquivos import (
     carregar_dados, carregar_inputs_manuais, carregar_referencia_itens, 
-    carregar_dados_compras_ano_anterior, 
-    salvar_relatorio_excel_completo, carregar_planilha_conversao,
-    atualizar_historico_global, carregar_mo_tm, gerar_base_compras_novo_ano
+    carregar_dados_compras_ano_anterior, carregar_planilha_conversao,
+    carregar_mo_tm, gerar_base_compras_novo_ano, ler_aba_como_df, 
+    carregar_ref_compradores
 )
+
 from Funções.integração_sheets import (
     autenticar_google_sheets, salvar_dados_sheets, salvar_indicadores_sheets, 
     gerar_resumo_por_item_consolidado, atualizar_aba_completa
 )
-from Funções.manipulação_de_arquivos import ler_aba_como_df, carregar_ref_compradores
-from Funções.processamento_de_dados import enriquecer_com_compradores
 
-from Funções.indicadores_economicos import coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
-from Funções.historico import carregar_historico_saving, ultimo_periodo
-from Funções.metricas_historico import (serie_saving_mensal, kpis_consolidados, top10_maiores_saving_perc, 
-                                        top10_menores_saving_perc, metricas_centros, calcular_kpis_do_mes)
-from Funções.pdf import gerar_pdf_dashboard
+from Funções.indicadores_economicos import (
+    coletar_e_calcular_variacoes_indicadores, atualizar_historico_indicadores
+)
 
 # Módulos de UI e outros
 from Componentes.botões import exibir_botao_voltar, criar_botao_padrao
@@ -389,8 +390,16 @@ else:
         with col_data1:
             mes_input_nome = st.selectbox("📆 Selecione o mês", list(MESES_MAP.keys()), index=datetime.now().month - 1)
         with col_data2:
-            ano_input = st.number_input("🗓️ Informe o ano", min_value=2020, max_value=2100, value=datetime.now().year)
-        
+            # Captura o valor do widget
+            raw_ano = st.number_input(
+                "🗓️ Informe o ano", 
+                min_value=2020, 
+                max_value=2100, 
+                value=int(datetime.now().year), 
+                step=1
+            )
+            # Converte explicitamente para inteiro (Remove o .0)
+            ano_input = int(raw_ano)
         st.info("ℹ️ As tabelas de Conversão, Inputs Manuais e Referências serão carregadas automaticamente do Google Sheets.")
         
         main_file = st.file_uploader("📤 Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])
@@ -437,7 +446,7 @@ else:
                     df_prazos = pd.DataFrame()
 
                 # --- COLETA INDICADORES DO MÊS ATUAL ---
-                df_indicadores = coletar_e_calcular_variacoes_indicadores(mes_input_nome, ano_input)
+                df_indicadores = coletar_e_calcular_variacoes_indicadores(mes_input_nome, int(ano_input))
                 if df_indicadores.empty:
                     raise ValueError("Não foi possível coletar os indicadores econômicos.")
                 st.session_state.df_indicadores = df_indicadores
@@ -497,7 +506,7 @@ else:
                         inputs_itens=inputs_itens,
                         compras_itens=compras_ano_anterior,
                         mes_input=mes_input_nome,
-                        ano_input=ano_input,
+                        ano_input=int(ano_input),
                         df_conversao=mapa_conversao,
                         df_mo_tm=df_mo_tm,
                         df_prazos=df_prazos,
@@ -767,7 +776,7 @@ else:
                                 found = True
                                 break
                         
-                            if not found:
+                        if not found:
                                 st.error("❌ Mês/Ano não encontrado no Pool.")
                     else:
                         st.warning("Sem data para buscar base.")
@@ -864,48 +873,18 @@ else:
             )
         # ---------------------------------------------------
 
+        # ... (CÓDIGO ANTERIOR DO ULTRA DEBUG) ...
+        
         st.write("---")
 
-        col1, col2, col3 = st.columns(3)
-        placeholder_mensagens = st.empty()
-
-        # --- BOTÃO SALVAR LOCAL (MANTIDO APENAS SE VOCÊ QUISER BACKUP, SENÃO PODE TIRAR) ---
-        # Vou deixar funcional mas apontando para o fluxo correto de indicadores se precisar
-        with col1:
-            if criar_botao_padrao("Salvar Excel (Backup Local)", "📄", "local_button"):
+        # Layout centralizado para o único botão restante
+        col_esq, col_btn, col_dir = st.columns([1, 2, 1])
+        
+        with col_btn:
+            # Botão Único: Salvar no Sheets
+            if criar_botao_padrao("Salvar no Google Sheets", "☁️", "sheets_button"):
                 try:
-                    with st.spinner("Gerando backup local..."):
-                        nome_aba_mes = mes_input_nome.lower()
-                        nome_arquivo_ano = f"Saving_Geral_{ano_input}.xlsx"
-                        caminho_arquivo_ano = Path(nome_arquivo_ano)
-
-                        # Usa o histórico da sessão (Cloud) para montar o excel completo
-                        hist_cloud = st.session_state.get('df_hist_indicadores', pd.DataFrame())
-                        df_indicadores_atuais = st.session_state.df_indicadores
-                        
-                        # Junta histórico + atual para salvar no Excel
-                        if hist_cloud is not None and not hist_cloud.empty:
-                             historico_completo = pd.concat([hist_cloud, df_indicadores_atuais], ignore_index=True)
-                        else:
-                             historico_completo = df_indicadores_atuais
-
-                        salvar_relatorio_excel_completo(
-                            caminho_arquivo=caminho_arquivo_ano,
-                            df_resultado_mes=st.session_state.resultado,
-                            nome_aba_mes=nome_aba_mes,
-                            df_historico_indicadores=historico_completo
-                        )
-                        
-                        placeholder_mensagens.success(f"Backup salvo: '{nome_arquivo_ano}'")
-
-                except Exception as e:
-                    placeholder_mensagens.error(f"Erro ao salvar backup: {e}")
-
-        # --- BOTÃO SALVAR SHEETS (PRINCIPAL) ---
-        with col2:
-            if criar_botao_padrao("Salvar no Sheets", "☁️", "sheets_button"):
-                try:
-                    with st.spinner("Enviando dados..."):
+                    with st.spinner("Enviando dados para a nuvem..."):
                         # 1. SALVAR DETALHADO
                         df_envio_detalhado = st.session_state.resultado.copy()
                         df_envio_detalhado.replace([np.inf, -np.inf], np.nan, inplace=True)
@@ -933,7 +912,7 @@ else:
                         if 'df_indicadores' in st.session_state and not st.session_state.df_indicadores.empty:
                             sucesso_ind = salvar_indicadores_sheets(planilha, st.session_state.df_indicadores)
                         
-                        # 4. GATILHO DE DEZEMBRO
+                        # 4. GATILHO DE DEZEMBRO (ATUALIZAÇÃO DE REF_COMPRAS)
                         if mes_input_nome == "Dezembro":
                             st.markdown("---")
                             st.info("🎄 Dezembro detectado! Atualizando base `Ref_Compras`...")
@@ -945,32 +924,18 @@ else:
                                     df_ref_compras_atualizada = gerar_base_compras_novo_ano(df_hist_completo)
                                     if not df_ref_compras_atualizada.empty:
                                         atualizar_aba_completa(planilha, "Ref_Compras", df_ref_compras_atualizada)
-                                        st.success(f"✅ `Ref_Compras` atualizada!")
+                                        st.success(f"✅ `Ref_Compras` atualizada com sucesso!")
                             except Exception as e_dez:
-                                st.error(f"Erro Dezembro: {e_dez}")
+                                st.error(f"Erro no processo de Dezembro: {e_dez}")
 
-                        # Confirmação Final
+                        # MENSAGEM FINAL DE SUCESSO
                         if sucesso_detalhe and sucesso_item:
-                            st.success("✅ Sucesso! Histórico atualizado e Resumo por Item recalculado.")
+                            st.balloons()
+                            st.success("✅ Processo concluído! Histórico atualizado e Resumo por Item recalculado no Sheets.")
                             if sucesso_ind:
-                                st.success("Indicadores também foram salvos!")
+                                st.caption("Indicadores econômicos também foram salvos.")
                         else:
-                            st.warning("Problema parcial no salvamento.")
+                            st.warning("⚠️ Ocorreu um problema parcial no salvamento. Verifique a planilha.")
                             
                 except Exception as e:
-                    st.error(f"Erro ao salvar: {e}")
-        
-        # --- BOTÃO DASHBOARD (GERAÇÃO PDF) ---
-        with col3:
-            if criar_botao_padrao("Gerar Dashboard", "📊", "dashboard_button"):
-                
-                # Se ainda tiver lógica local para PDF, mantém. Se for nuvem, precisaria adaptar 'metricas_historico'
-                # Assumindo que você manteve 'arquivo_salvo' via botão 'Salvar Excel'
-                st.info("Gerando PDF com base no último arquivo salvo...")
-                
-                # ... (Lógica original do seu PDF mantida) ...
-                if 'arquivo_salvo' in st.session_state and st.session_state.arquivo_salvo:
-                     # ... chama as funções do PDF ...
-                     pass
-                else:
-                     st.warning("Salve o Excel primeiro para gerar o PDF (ou adapte para ler da nuvem).")
+                    st.error(f"❌ Erro fatal ao salvar: {e}")
