@@ -4,7 +4,6 @@ import pandas as pd
 from datetime import datetime
 from pathlib import Path
 import time
-import gspread
 from openpyxl import load_workbook
 import locale
 
@@ -36,7 +35,7 @@ from Componentes.kpi import exibir_kpis
 from Estilo.customizar_estilos import carregar_estilos
 
 # --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
-st.set_page_config(page_title="Saving Docol Consolidado", page_icon="💰", layout="wide")
+st.set_page_config(page_title="Saving Docol Local", page_icon="🏢", layout="wide")
 
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
@@ -52,11 +51,11 @@ if 'resultado' not in st.session_state:
 
 carregar_estilos()
 
-# Autenticação Google Sheets silenciosa
+# Conexão Local (planilha agora é o caminho do arquivo)
 try:
-    client, planilha = autenticar_google_sheets()
+    _, planilha = autenticar_google_sheets()
 except Exception as e:
-    st.error(f"Erro na conexão com Google Sheets: {e}")
+    st.error(f"Erro na conexão com Arquivo Local: {e}")
     st.stop()
 
 # --- 2. TELA PRINCIPAL DA APLICAÇÃO ---
@@ -79,21 +78,15 @@ if 'pagina_atual' not in st.session_state:
     st.session_state.pagina_atual = 'home'
 
 # --- FUNÇÃO DA TELA DE CONFIGURAÇÕES ---
+# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES ---
 def renderizar_configuracoes():
-    URL_PLANILHA = "https://docs.google.com/spreadsheets/d/1B6FXiMB_AF5gQ8rfzBpmY7EJApcORLV3jzMraaoK4MI/edit?gid=28127707#gid=28127707" 
-
-    st.markdown("## ⚙️ Painel de Edição (Google Sheets)")
+    st.markdown("## ⚙️ Painel de Edição (Excel Local / SharePoint)")
     
-    col_nav1, col_nav2 = st.columns([0.2, 0.8])
-    with col_nav1:
-        if st.button("⬅️ Voltar", type="secondary"):
-            st.session_state.pagina_atual = 'home'
-            st.rerun()    
-    with col_nav2:
-        st.link_button("↗️ Abrir Planilha", URL_PLANILHA)
+    if st.button("⬅️ Voltar", type="secondary"):
+        st.session_state.pagina_atual = 'home'
+        st.rerun()    
 
-    # ... (código anterior da função) ...
-    st.info("💡 As alterações são salvas diretamente no Google Sheets. Aguarde a confirmação de sucesso.")
+    st.info(f"💡 Editando arquivo local: `{planilha}`")
 
     # --- ALTERAÇÃO 1: Remover "Inputs Gerais" e reordenar ---
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
@@ -296,15 +289,21 @@ def renderizar_configuracoes():
     # ---------------------------------------------------------------------
     # ABA 5: COMPRAS
     # ---------------------------------------------------------------------
+    # ---------------------------------------------------------------------
+    # ABA 5: COMPRAS
+    # ---------------------------------------------------------------------
     with tab5:
         ano_anterior = datetime.now().year -1
         nome_aba_atual = f"Compras_{ano_anterior}"
         nome_aba_anterior = f"Compras_{ano_anterior -1}"
         
-        # Lógica de seleção automática de aba
+        # Lógica de seleção automática de aba (USANDO OPENPYXL)
         aba_selecionada = nome_aba_anterior
         try:
-            todas_abas = [ws.title for ws in planilha.worksheets()]
+            wb = load_workbook(planilha, read_only=True)
+            todas_abas = wb.sheetnames
+            wb.close()
+            
             if nome_aba_atual in todas_abas:
                 aba_selecionada = nome_aba_atual
                 st.success(f"Editando tabela do ano atual: **{aba_selecionada}**")
@@ -472,10 +471,9 @@ else:
                 tabela_compradores = carregar_ref_compradores(planilha) 
 
                 # --- CORREÇÃO: CARREGAR PRAZOS (COM LIMPEZA DE VÍRGULA) ---
+                # --- CARREGAR PRAZOS (MODO LOCAL) ---
                 try:
-                    aba_prazos = planilha.worksheet("Prazo_Medio_Fornecedor")
-                    dados_prazos = aba_prazos.get_all_records()
-                    df_prazos = pd.DataFrame(dados_prazos)
+                    df_prazos = ler_aba_como_df(planilha, "Prazo_Medio_Fornecedor")
                     
                     if not df_prazos.empty:
                         cols = df_prazos.columns.tolist()
@@ -488,9 +486,11 @@ else:
                                 .str.replace(',', '.', regex=False)
                             )
                             df_prazos[col_dias] = pd.to_numeric(df_prazos[col_dias], errors='coerce').fillna(30)
+                    else:
+                        df_prazos = pd.DataFrame()
                         
                 except Exception as e:
-                    st.warning(f"⚠️ Aviso: Não foi possível carregar a aba 'Prazo_Medio_Fornecedor'. Usando padrão 30 dias. Erro: {e}")
+                    st.warning(f"⚠️ Aviso: Não foi possível carregar a aba 'Prazo_Medio_Fornecedor'. Usando padrão 30 dias.")
                     df_prazos = pd.DataFrame()
 
                 # --- COLETA INDICADORES DO MÊS ATUAL ---
@@ -929,10 +929,10 @@ else:
         col_esq, col_btn, col_dir = st.columns([1, 2, 1])
         
         with col_btn:
-            # Botão Único: Salvar no Sheets
-            if criar_botao_padrao("Salvar no Google Sheets", "☁️", "sheets_button"):
+            # Botão Único: Salvar Localmente
+            if criar_botao_padrao("Salvar Dados (Excel Local)", "💾", "save_local_btn"):
                 try:
-                    with st.spinner("Enviando dados para a nuvem..."):
+                    with st.spinner("Salvando no servidor/SharePoint..."):
                         # 1. SALVAR DETALHADO
                         df_envio_detalhado = st.session_state.resultado.copy()
                         df_envio_detalhado.replace([np.inf, -np.inf], np.nan, inplace=True)
@@ -940,7 +940,7 @@ else:
 
                         sucesso_detalhe = salvar_dados_sheets(planilha, 'Saving_consolidado', df_envio_detalhado)
                         
-                        time.sleep(2) 
+                        time.sleep(1) 
 
                         # 2. GERAR RESUMO POR ITEM
                         st.write("Gerando consolidado por item...")
@@ -953,9 +953,9 @@ else:
                             df_fallback=df_atual_memoria
                         )
                         
-                        time.sleep(2)
+                        time.sleep(1)
                         
-                        # 3. SALVAR INDICADORES (NA NUVEM)
+                        # 3. SALVAR INDICADORES
                         sucesso_ind = False
                         if 'df_indicadores' in st.session_state and not st.session_state.df_indicadores.empty:
                             sucesso_ind = salvar_indicadores_sheets(planilha, st.session_state.df_indicadores)
@@ -965,10 +965,10 @@ else:
                             st.markdown("---")
                             st.info("🎄 Dezembro detectado! Atualizando base `Ref_Compras`...")
                             try:
-                                ws_hist = planilha.worksheet("Historico_Saving_consolidado")
-                                dados_hist = ws_hist.get_all_values()
-                                if dados_hist:
-                                    df_hist_completo = pd.DataFrame(dados_hist[1:], columns=dados_hist[0])
+                                # Lê histórico usando a função local
+                                df_hist_completo = ler_aba_como_df(planilha, "Historico_Saving_consolidado")
+                                
+                                if not df_hist_completo.empty:
                                     df_ref_compras_atualizada = gerar_base_compras_novo_ano(df_hist_completo)
                                     if not df_ref_compras_atualizada.empty:
                                         atualizar_aba_completa(planilha, "Ref_Compras", df_ref_compras_atualizada)
@@ -979,11 +979,11 @@ else:
                         # MENSAGEM FINAL DE SUCESSO
                         if sucesso_detalhe and sucesso_item:
                             st.balloons()
-                            st.success("✅ Processo concluído! Histórico atualizado e Resumo por Item recalculado no Sheets.")
+                            st.success("✅ Processo concluído! Dados salvos no Excel do Servidor.")
                             if sucesso_ind:
                                 st.caption("Indicadores econômicos também foram salvos.")
                         else:
-                            st.warning("⚠️ Ocorreu um problema parcial no salvamento. Verifique a planilha.")
+                            st.warning("⚠️ Ocorreu um problema parcial no salvamento. Verifique o arquivo Excel.")
                             
                 except Exception as e:
                     st.error(f"❌ Erro fatal ao salvar: {e}")
