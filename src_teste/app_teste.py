@@ -92,14 +92,14 @@ def renderizar_configuracoes():
     with col_nav2:
         st.link_button("↗️ Abrir Planilha", URL_PLANILHA)
 
+    # ... (código anterior da função) ...
     st.info("💡 As alterações são salvas diretamente no Google Sheets. Aguarde a confirmação de sucesso.")
 
-    # Organizando em Abas lógicas para caber tudo
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-        "📊 Inputs Gerais", 
+    # --- ALTERAÇÃO 1: Remover "Inputs Gerais" e reordenar ---
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "📅 Prazos & País", 
         "🛠️ MO & Técnica", 
-        "📦 Cadastros Itens",
+        "📦 Cadastros & Custos (Item)", # <--- Essa é a importante agora
         "🛒 Compras",
         "Inputs Anuais"
     ])
@@ -193,34 +193,82 @@ def renderizar_configuracoes():
     # ---------------------------------------------------------------------
     # ABA 3: MO E TÉCNICA
     # ---------------------------------------------------------------------
+    # ---------------------------------------------------------------------
+    # ABA 3: CADASTROS & CUSTOS (ITEM)
+    # ---------------------------------------------------------------------
     with tab3:
-        st.subheader("🛠️ Mão de Obra (MO_TM)")
+        # ... (código do Ref. Itens continua igual) ...
+        st.subheader("Ref. Itens (Cadastro Geral)")
         try:
-            df_mo = ler_aba_como_df(planilha, "MO_TM")
-            # Formata visualmente se tiver dados
-            config_cols = {}
-            if not df_mo.empty and 'mo_base_tm' in df_mo.columns:
-                 # Garante que é número
-                 df_mo['mo_base_tm'] = pd.to_numeric(df_mo['mo_base_tm'].astype(str).str.replace(',', '.'), errors='coerce')
-                 config_cols = {"mo_base_tm": st.column_config.NumberColumn("MO Base (R$)", format="%.2f")}
-
-            df_mo_edit = st.data_editor(df_mo, key="ed_mo", num_rows="dynamic", use_container_width=True, column_config=config_cols)
-            
-            if st.button("💾 Salvar MO_TM"):
-                atualizar_aba_completa(planilha, "MO_TM", df_mo_edit)
-                st.success("Mão de obra salva!")
-        except Exception as e:
-            st.warning(f"Aba 'MO_TM' com erro ou inexistente: {e}")
-
-        st.divider()
-        st.subheader("Conversão de Unidades")
-        try:
-            df_conv = ler_aba_como_df(planilha, "Conversao")
-            df_conv_edit = st.data_editor(df_conv, key="ed_conv", num_rows="dynamic", use_container_width=True)
-            if st.button("💾 Salvar Conversão"):
-                atualizar_aba_completa(planilha, "Conversao", df_conv_edit)
+            df_ref = ler_aba_como_df(planilha, "Ref_Itens")
+            df_ref_edit = st.data_editor(df_ref, key="ed_ref", num_rows="dynamic", use_container_width=True)
+            if st.button("💾 Salvar Ref. Itens"):
+                atualizar_aba_completa(planilha, "Ref_Itens", df_ref_edit)
                 st.success("Salvo!")
         except: pass
+
+        st.divider()
+        
+        # --- ALTERAÇÃO 2: EDITOR DE INPUTS ITENS COM AS NOVAS COLUNAS ---
+        st.subheader("Inputs Itens (Preços e Taxas)")
+        try:
+            df_input_it = ler_aba_como_df(planilha, "Inputs_Itens")
+            
+            # 1. CONVERSÃO PRÉVIA (Texto -> Número) para o editor funcionar
+            cols_percent = ['mo', 'pf', 'frete', 'mercado_perc']
+            cols_valor = ['premio', 'taxa_internacao', 'numero_dias']
+            
+            # Tratamento para garantir que o editor receba números
+            for col in cols_percent + cols_valor:
+                if col in df_input_it.columns:
+                    df_input_it[col] = (
+                        df_input_it[col].astype(str)
+                        .str.replace('%', '')
+                        .str.replace('R$', '')
+                        .str.replace('.', '')
+                        .str.replace(',', '.')
+                    )
+                    df_input_it[col] = pd.to_numeric(df_input_it[col], errors='coerce').fillna(0.0)
+                    
+                    # Ajuste fino: Se for percentual e vier > 1 (ex: 5.0), divide por 100
+                    # Se você digita "5" querendo dizer 5%, isso ajusta.
+                    if col in cols_percent:
+                        # Lógica opcional: se a média for > 1, assume que está em escala 0-100
+                        if df_input_it[col].mean() > 1.0: 
+                            df_input_it[col] = df_input_it[col] / 100
+
+            # 2. CONFIGURAÇÃO VISUAL DAS COLUNAS
+            column_config = {
+                "codigo": st.column_config.TextColumn("Código", disabled=True), # Trava o código para não quebrar referências
+                "descricao": st.column_config.TextColumn("Descrição", disabled=True),
+                
+                # Novas Colunas Críticas
+                "taxa_internacao": st.column_config.NumberColumn("Taxa Int. (Ex: 1.18)", format="%.4f", step=0.01),
+                "mo": st.column_config.NumberColumn("M.O. (%)", format="%.2f%%", min_value=0.0, max_value=5.0, step=0.001),
+                "pf": st.column_config.NumberColumn("Perda Fusão (%)", format="%.2f%%", min_value=0.0, max_value=1.0, step=0.001),
+                "frete": st.column_config.NumberColumn("Frete (%)", format="%.2f%%", min_value=0.0, max_value=1.0, step=0.001),
+                "premio": st.column_config.NumberColumn("Prêmio Metal ($)", format="$ %.2f", step=1.0),
+                
+                # Colunas Antigas
+                "mercado_perc": st.column_config.NumberColumn("Mercado (%)", format="%.2f%%", step=0.01),
+                "numero_dias": st.column_config.NumberColumn("Dias Fin.", step=1)
+            }
+
+            df_input_it_edit = st.data_editor(
+                df_input_it, 
+                key="ed_in_it", 
+                num_rows="dynamic", 
+                use_container_width=True,
+                column_config=column_config
+            )
+            
+            if st.button("💾 Salvar Inputs Itens"):
+                # O atualizar_aba_completa já trata a formatação de volta para texto BR
+                atualizar_aba_completa(planilha, "Inputs_Itens", df_input_it_edit)
+                st.success("✅ Inputs por item salvos com sucesso!")
+                
+        except Exception as e:
+            st.error(f"Erro ao carregar editor de itens: {e}")
 
     # ---------------------------------------------------------------------
     # ABA 4: CADASTROS ITENS

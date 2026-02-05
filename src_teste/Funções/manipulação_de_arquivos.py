@@ -226,31 +226,45 @@ def carregar_dados_compras_ano_anterior(planilha, ano_anterior):
 # @st.cache_data
 def carregar_inputs_manuais(planilha, ano):
     """
-    Lê as abas 'Inputs_Fixos' e 'Inputs_Itens' do Sheets.
-    O argumento 'ano' é mantido para compatibilidade, mas os dados vêm das abas fixas.
+    Lê a aba 'Inputs_Itens'.
+    OBS: Retorna um DataFrame vazio no lugar de 'Inputs_Fixos' apenas para 
+    manter a compatibilidade com a chamada no app_teste.py.
     """
     try:
-        # Carrega aba de Itens
+        # --- 1. Carrega aba de Itens (AGORA COM NOVAS COLUNAS) ---
         inputs_itens = ler_aba_como_df(planilha, "Inputs_Itens")
         inputs_itens.columns = inputs_itens.columns.str.strip()
         
-        # Garante que codigo é string
+        # Garante que codigo é string limpa
         if 'codigo' in inputs_itens.columns:
-            inputs_itens['codigo'] = inputs_itens['codigo'].astype(str)
+            inputs_itens['codigo'] = inputs_itens['codigo'].astype(str).str.strip().str.replace(r'\D+', '', regex=True).str.lstrip('0')
         
-        # Converte as colunas de valores mensais (jan, fev...) para numérico
-        cols_numericas = ['mercado_perc', 'numero_dias'] + [c for c in inputs_itens.columns if c.lower() in ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']]
+        # Lista de colunas numéricas
+        cols_novas = ['taxa_internacao', 'mo', 'pf', 'frete', 'premio']
+        
+        cols_meses = [c for c in inputs_itens.columns if c.lower() in ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']]
+        cols_numericas = ['mercado_perc', 'numero_dias'] + cols_novas + cols_meses
+        
         for col in cols_numericas:
             if col in inputs_itens.columns:
-                inputs_itens[col] = pd.to_numeric(inputs_itens[col].astype(str).str.replace(',', '.'), errors='coerce')
+                inputs_itens[col] = (
+                    inputs_itens[col]
+                    .astype(str)
+                    .str.replace('%', '', regex=False)
+                    .str.replace('R$', '', regex=False)
+                    .str.replace('.', '', regex=False) 
+                    .str.replace(',', '.', regex=False) 
+                )
+                inputs_itens[col] = pd.to_numeric(inputs_itens[col], errors='coerce').fillna(0.0)
 
-        # Carrega aba de Fixos
-        inputs_fixos = ler_aba_como_df(planilha, "Inputs_Fixos")
-        # Converte valores dos fixos para float
-        for col in inputs_fixos.columns:
-            inputs_fixos[col] = pd.to_numeric(inputs_fixos[col].astype(str).str.replace(',', '.'), errors='coerce')
+        # --- 2. RETORNO OTIMIZADO ---
+        # Não lê mais a aba Inputs_Fixos. Retorna vazio para não quebrar o app.
+        inputs_fixos_dummy = pd.DataFrame() 
 
-        return inputs_fixos, inputs_itens
+        print(f"[DEBUG] Inputs carregados (Aba Fixos ignorada). Colunas novas em itens: {[c for c in cols_novas if c in inputs_itens.columns]}")
+        
+        return inputs_fixos_dummy, inputs_itens
+
     except Exception as e:
         raise IOError(f"Erro ao ler Inputs Manuais do Sheets: {str(e)}")
 
