@@ -511,9 +511,8 @@ def processar_itens_refatorado(
     referencia = referencia.rename(columns={'material': 'codigo', 'unamed8': 'principaismp'})
     referencia['codigo'] = normalizar_codigo(referencia['codigo'])
 
-    # SELEÇÃO DE COLUNAS DO INPUTS ITENS (Agora inclui as variáveis de cálculo)
+    # SELEÇÃO DE COLUNAS DO INPUTS ITENS
     cols_input = ['codigo', 'numero_dias', 'mercado_perc', 'taxa_internacao', 'mo', 'pf', 'frete', 'premio']
-    # Filtra apenas as colunas que realmente existem no df
     cols_existentes = [c for c in cols_input if c in inputs_itens.columns]
     
     inputs_selecionados = inputs_itens[cols_existentes].copy()
@@ -556,11 +555,10 @@ def processar_itens_refatorado(
     
     df_processado.drop(columns=['chave_match', 'prazo_ref', 'fornecedor_ref'], inplace=True, errors='ignore')
 
-    # 6. Cálculo Inicial (AGORA SEM INPUTS FIXOS)
+    # 6. Cálculo Inicial
     df_processado = calcular_ref_mercado_vetorizado(df_processado, ind_atual, ind_anterior_imediato)
 
     # 7. Recálculo Dinâmico (Regra de Ouro - Indexadores)
-    # ... (MANTÉM IGUAL AO QUE JÁ ESTAVA, POIS NÃO AFETA COMMODITIES) ...
     mask_indexador = (df_processado['principaismp'].isna() | (df_processado['principaismp'] == "")) & (df_processado['indexador'].notna())
     
     if mask_indexador.any() and not df_pool.empty:
@@ -606,7 +604,7 @@ def processar_itens_refatorado(
             except Exception:
                 continue
 
-    # 8. Finalização
+    # 8. Finalização (CORRIGIDO: PERMITE SAVING MESMO SEM PREÇO ANTERIOR)
     cols_calc = ['ref_merc', 'quantidade', 'valor_liquido']
     df_processado[cols_calc] = df_processado[cols_calc].apply(pd.to_numeric, errors='coerce')
     
@@ -616,7 +614,10 @@ def processar_itens_refatorado(
     denominador = df_processado['valor_liquido'].replace(0, np.nan)
     df_processado['saving_perc'] = (df_processado['saving'] / denominador)
     
-    no_calc = (df_processado['preco_anterior'].fillna(0) <= 0) | (df_processado['ref_merc'].fillna(0) <= 0)
+    # --- CORREÇÃO AQUI: Removemos a trava do preco_anterior <= 0 ---
+    # Só invalidamos o saving se o Reference Market for Zero ou Negativo.
+    # Para commodities, o ref_merc é calculado independente do histórico.
+    no_calc = (df_processado['ref_merc'].fillna(0) <= 0)
     df_processado.loc[no_calc, ['saving', 'saving_perc']] = np.nan
 
     df_processado['ref_merc'] = df_processado['ref_merc'].round(4)
@@ -630,22 +631,19 @@ def processar_itens_refatorado(
         'data', 'uf', 'tipo', 'fornecedor', 'codigo', 'descricao_item', 'centro', 
         'indexador', 'principaismp', 
         'mo_base_tm', 'mercado_perc', 'numero_dias', 
-        'taxa_internacao', 'mo', 'pf', 'frete', 'premio', # Colunas de debug úteis
+        'taxa_internacao', 'mo', 'pf', 'frete', 'premio', 
         'quantidade', 'valor_liquido_total', 
         'preco_sem_imposto', 'preco_anterior', 'data_preco_anterior', 'ref_merc', 'saving', 'saving_perc'
     ]
     
-    # Preenche colunas faltantes para não quebrar a view final
     for col in final_cols:
         if col not in df_processado.columns: df_processado[col] = np.nan
 
-    # 1. Colunas de MOEDA (R$) -> 2 casas
     cols_moeda = ['ref_merc', 'saving', 'valor_liquido_total', 'preco_anterior', 'preco_sem_imposto', 'premio', 'mo_base_tm']
     for c in cols_moeda:
         if c in df_processado.columns:
             df_processado[c] = df_processado[c].round(2)
             
-    # 2. Colunas de TAXAS (%) -> 6 casas (Para o Debug ler 0.034 corretamente)
     cols_taxas = ['mo', 'pf', 'frete', 'taxa_internacao', 'mercado_perc', 'saving_perc']
     for c in cols_taxas:
         if c in df_processado.columns:
@@ -1150,7 +1148,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
     def auditar_exemplo(item, tipo_calculo):
         titulo = item['principaismp'] if tipo_calculo == 'commodity' else (item['indexador'] if tipo_calculo == 'indexador' else "Louças")
         
-        with st.expander(f"🧮 {titulo} | {item['codigo']} - {item['descricao_item']}", expanded=False):
+        with st.expander(f" {titulo} | {item['codigo']} - {item['descricao_item']}", expanded=False):
             try:
                 c1, c2 = st.columns([0.4, 0.6])
                 

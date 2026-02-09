@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 from openpyxl import load_workbook
 import locale
+from PIL import Image 
 
 # Módulos refatorados
 from Funções.processamento_de_dados import (
@@ -34,16 +35,21 @@ from Componentes.botões import exibir_botao_voltar, criar_botao_padrao
 from Componentes.kpi import exibir_kpis
 from Estilo.customizar_estilos import carregar_estilos
 
-# --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
-st.set_page_config(page_title="Saving Docol Local", page_icon="🏢", layout="wide")
+img_icone = Image.open("mini-neo.png")
 
+# --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
+st.set_page_config(
+    page_title="Saving Docol", 
+    page_icon=img_icone, 
+    layout="wide"
+)
 MESES_MAP = {
     "Janeiro": "jan", "Fevereiro": "fev", "Março": "mar", "Abril": "abr", "Maio": "mai", "Junho": "jun",
     "Julho": "jul", "Agosto": "ago", "Setembro": "set", "Outubro": "out", "Novembro": "nov", "Dezembro": "dez"
 }
 
 LOGO_DOCOL = "https://i.postimg.cc/8kXpy7rM/logo-docol.png"
-LOGO_NEO = "https://i.postimg.cc/jjqqgPv6/logo-neo.png"
+LOGO_NEO = "https://i.postimg.cc/qRyWnqt8/logo-neo.png"
 
 # Inicializa variaveis de sessão
 if 'resultado' not in st.session_state:
@@ -65,9 +71,9 @@ st.markdown(
         div[data-testid="stToolbar"] {{
             background-image: url("{LOGO_DOCOL}"), url("{LOGO_NEO}");
             background-repeat: no-repeat;
-            background-position: left 10px center, left 100px center;
-            background-size: 80px, 80px;
-            padding-left: 190px !important;
+            background-position: left 10px center, left 140px center;
+            background-size: 120px, 120px;
+            padding-left: 300px !important;
         }}
     </style>
     """,
@@ -77,9 +83,7 @@ st.markdown(
 if 'pagina_atual' not in st.session_state:
     st.session_state.pagina_atual = 'home'
 
-# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES ---
-# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES ---
-# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES (CORRIGIDA) ---
+
 # --- FUNÇÃO DA TELA DE CONFIGURAÇÕES (CORRIGIDA - SEM GLOBAIS) ---
 def renderizar_configuracoes():
     st.markdown("## ⚙️ Painel de Edição (Excel Local / SharePoint)")
@@ -377,25 +381,39 @@ def renderizar_configuracoes():
 if st.session_state.pagina_atual == 'config':
     renderizar_configuracoes()
 else:
-    # --- TELA HOME ---
-    col_titulo, col_botao = st.columns([0.85, 0.15])
+    # --- TELA HOME (CÓDIGO LIMPO E UNIFICADO) ---
+    # Layout: Título (80%) | Área de Controles (20%)
+    col_titulo, col_controles = st.columns([0.80, 0.20])
 
     with col_titulo:
         st.markdown(f"<h1 class='main-title'> Saving Consolidado (Itens + Louças)</h1>", unsafe_allow_html=True)
 
-    with col_botao:
+    with col_controles:
+        # Espaçamento para alinhar verticalmente
         st.write("") 
         st.write("") 
-        if st.button("⚙️ Config"):
-            st.session_state.pagina_atual = 'config'
-            st.rerun()
+        
+        # Divide a área de controles: Dev (35%) | Config (65%)
+        c_dev, c_btn = st.columns([0.35, 0.65])
+        
+        with c_dev:
+            # Switch Dev compacto
+            st.toggle("Dev", key="show_dev_mode")
+            
+        with c_btn:
+            # Botão Config compacto e estilizado
+            if criar_botao_padrao("Config", "⚙️", "btn_home_config"):
+                st.session_state.pagina_atual = 'config'
+                st.rerun()
 
+    # --- ÁREA DE FILTROS (CONTAINER) ---
     with st.container(border=True):
-        col_data1, col_data2 = st.columns(2)
+        col_data1, col_data2 = st.columns([0.5, 0.5])
+        
         with col_data1:
             mes_input_nome = st.selectbox("📆 Selecione o mês", list(MESES_MAP.keys()), index=datetime.now().month - 1)
+        
         with col_data2:
-            # Captura o valor do widget
             raw_ano = st.number_input(
                 "🗓️ Informe o ano", 
                 min_value=2020, 
@@ -403,11 +421,11 @@ else:
                 value=int(datetime.now().year), 
                 step=1
             )
-            # Converte explicitamente para inteiro (Remove o .0)
             ano_input = int(raw_ano)
+            
         st.info("ℹ️ As tabelas de Conversão, Inputs Manuais e Referências serão carregadas automaticamente do Google Sheets.")
         
-        main_file = st.file_uploader("📤 Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])
+        main_file = st.file_uploader("📤 Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])  
 
     if main_file: 
         try:
@@ -465,10 +483,237 @@ else:
             st.error(f"❌ Erro ao carregar dados: {e}")
             st.stop()
 
+        # ==============================================================================
+        # 🆕 NOVA FUNCIONALIDADE: CLASSIFICADOR DE ITENS PENDENTES (SANEAMENTO COMPLETO)
+        # ==============================================================================
+        st.markdown("---")
+        
+        # 1. PRÉ-CÁLCULO: Conta quantos itens estão pendentes ANTES de abrir o visual
+        # (Isso permite mostrar o alerta no título do botão)
+        
+        # Prepara dados temporários para contagem
+        _df_pend = dados_principais.copy()
+        if 'Material' in _df_pend.columns:
+            _df_pend = _df_pend.dropna(subset=['Material'])
+            _df_pend['Material'] = _df_pend['Material'].astype(str)
+            _df_pend = _df_pend[_df_pend['Material'].str.strip() != '']
+            _df_pend['Material_Clean'] = _df_pend['Material'].str.strip().str.replace(r'\D+', '', regex=True).str.lstrip('0')
+            _df_pend = _df_pend[~_df_pend['Material_Clean'].str.startswith('12')] # Tira louças
+            _df_pend = _df_pend[_df_pend['Material_Clean'] != '']
+        else:
+            _df_pend = pd.DataFrame()
+
+        # Prepara referência local
+        _ref_local = referencia_itens.copy()
+        _col_mat = 'codigo' if 'codigo' in _ref_local.columns else 'material'
+        if _col_mat in _ref_local.columns:
+            _ref_local = _ref_local.rename(columns={_col_mat: 'codigo'})
+            _ref_local['codigo'] = _ref_local['codigo'].astype(str).str.strip().str.replace(r'\D+', '', regex=True).str.lstrip('0')
+        
+        # Faz o check
+        qtd_pendentes = 0
+        if not _df_pend.empty and not _ref_local.empty:
+            _df_check = _df_pend.merge(_ref_local[['codigo', 'indexador']], left_on='Material_Clean', right_on='codigo', how='left')
+            _mask = (_df_check['indexador'].isna()) | (_df_check['indexador'] == '') | (_df_check['indexador'] == 'nan')
+            qtd_pendentes = _df_check[_mask]['Material_Clean'].nunique()
+
+        # Define Título e Ícone baseado na quantidade
+        if qtd_pendentes > 0:
+            titulo_expander = f"⚠️ Classificar Itens Pendentes ({qtd_pendentes} itens sem indexador)"
+            icone_expander = "⚠️"
+        else:
+            titulo_expander = "✅ Classificar Itens (Cadastro Ok)"
+            icone_expander = "🔍"
+
+        # --- AGORA SIM CRIA O EXPANDER ---
+        with st.expander(titulo_expander, expanded=(qtd_pendentes > 0)):
+            
+            # --- 0. GESTÃO DE NOVAS OPÇÕES E REMOÇÕES (SESSION STATE) ---
+            campos_config = [
+                'indexadores', 'categorias', 'compradores',
+                'tmat', 'grp_merc', 'umb', 'mp', 'classificacoes'
+            ]
+            for campo in campos_config:
+                if f'novos_{campo}' not in st.session_state: st.session_state[f'novos_{campo}'] = []
+                if f'removidos_{campo}' not in st.session_state: st.session_state[f'removidos_{campo}'] = []
+
+            # Se não tiver pendências, mostra msg e encerra o bloco visual
+            if qtd_pendentes == 0:
+                st.success("Tudo certo! Todos os itens deste mês já possuem indexador cadastrado.")
+            
+            else:
+                # REFAZ A LÓGICA DE PREPARAÇÃO DO DF (Para exibir na tabela)
+                # (Reutilizamos a lógica de limpeza para garantir consistência)
+                df_orphans = _df_pend.merge(_ref_local[['codigo', 'indexador']], left_on='Material_Clean', right_on='codigo', how='left')
+                mask_sem = (df_orphans['indexador'].isna()) | (df_orphans['indexador'] == '') | (df_orphans['indexador'] == 'nan')
+                df_orphans = df_orphans[mask_sem].copy().drop_duplicates(subset=['Material_Clean'])
+
+                st.warning(f"Há **{len(df_orphans)} itens** novos. Preencha a tabela abaixo e salve.")
+
+                # --- 2. PREPARAR AS LISTAS BASE ---
+                def get_base_options(ref_df, cols_ref, current_df, col_current):
+                    opts = []
+                    for c in cols_ref:
+                        if c in ref_df.columns:
+                            opts += [str(x) for x in ref_df[c].unique() if str(x) != 'nan' and x]
+                    if col_current in current_df.columns:
+                        opts += [str(x) for x in current_df[col_current].unique() if str(x) != 'nan' and x]
+                    return sorted(list(set(opts)))
+
+                base_lists = {
+                    'indexadores': get_base_options(referencia_itens, ['indexador'], df_orphans, 'x'),
+                    'categorias': get_base_options(tabela_compradores, ['Categoria'], df_orphans, 'x'),
+                    'compradores': get_base_options(tabela_compradores, ['Comprador'], df_orphans, 'x'),
+                    'tmat': get_base_options(referencia_itens, ['tmat', 'TMat'], df_orphans, 'TMat'),
+                    'grp_merc': get_base_options(referencia_itens, ['grpmerc', 'Grp.merc.', 'grp.merc.'], df_orphans, 'Grp.merc.'),
+                    'umb': get_base_options(referencia_itens, ['umb', 'UMB'], df_orphans, 'UMB'),
+                    'mp': get_base_options(referencia_itens, ['principaismp', 'Principais MP'], df_orphans, 'x'),
+                    'classificacoes': ["Direto", "Indireto", "Consumo"]
+                }
+
+                # --- 3. MENU FLUTUANTE UNIFICADO ---
+                with st.popover("➕ Gerenciar Opções (Adicionar / Remover)", use_container_width=True):
+                    st.caption("Adicione novos itens ou remova existentes das listas.")
+                    
+                    def render_campo_compacto(titulo, key_suffix, list_key):
+                        st.markdown(f"**{titulo}**")
+                        lista_atual = sorted(list(set(base_lists[list_key] + st.session_state[f'novos_{list_key}'])))
+                        lista_atual = [x for x in lista_atual if x not in st.session_state[f'removidos_{list_key}']]
+                        
+                        c_in, c_del = st.columns([0.5, 0.5])
+                        with c_in:
+                            val_add = st.text_input(f"Novo", key=f"add_{key_suffix}", label_visibility="collapsed", placeholder="Novo...")
+                            if st.button(f"➕ Add", key=f"btn_add_{key_suffix}"):
+                                if val_add and val_add not in st.session_state[f'novos_{list_key}']:
+                                    st.session_state[f'novos_{list_key}'].append(val_add)
+                                    if val_add in st.session_state[f'removidos_{list_key}']:
+                                        st.session_state[f'removidos_{list_key}'].remove(val_add)
+                                    st.rerun()
+                        with c_del:
+                            val_del = st.selectbox(f"Del", options=[""] + lista_atual, key=f"del_{key_suffix}", label_visibility="collapsed")
+                            if st.button(f"🗑️ Del", key=f"btn_del_{key_suffix}"):
+                                if val_del and val_del != "":
+                                    st.session_state[f'removidos_{list_key}'].append(val_del)
+                                    st.rerun()
+                        st.divider()
+
+                    render_campo_compacto("1. Indexador", "idx", "indexadores")
+                    render_campo_compacto("2. Categoria", "cat", "categorias")
+                    render_campo_compacto("3. Comprador", "comp", "compradores")
+                    render_campo_compacto("4. TMat", "tmat", "tmat")
+                    render_campo_compacto("5. Grp. Merc.", "grp", "grp_merc")
+                    render_campo_compacto("6. UMB", "umb", "umb")
+                    render_campo_compacto("7. Principais MP", "mp", "mp")
+                    render_campo_compacto("8. Classificação", "cls", "classificacoes")
+
+                # --- 4. CONSOLIDAÇÃO FINAL DAS LISTAS ---
+                final_opts = {}
+                for key, base_list in base_lists.items():
+                    consolidado = set(base_list + st.session_state[f'novos_{key}'])
+                    blacklist = set(st.session_state[f'removidos_{key}'])
+                    final_list = list(consolidado - blacklist)
+                    final_opts[key] = sorted(final_list)
+
+                # --- 5. PREPARAR TABELA DE EDIÇÃO ---
+                cols_origem = {'TMat': 'TMat', 'Grp.merc.': 'Grp.merc.', 'UMB': 'UMB', 'Classificação': 'Classificação'}
+                for col_final, col_orig in cols_origem.items():
+                    if col_orig in df_orphans.columns:
+                        df_orphans[col_final] = df_orphans[col_orig].astype(str).replace('nan', '')
+                    else:
+                        df_orphans[col_final] = ""
+                
+                df_orphans['Novo_Indexador'] = None
+                df_orphans['Principais MP'] = None
+                df_orphans['Categoria'] = None
+                df_orphans['Comprador'] = None
+
+                cols_editor = [
+                    'Material_Clean', 'Centro', 'Descrição do item', 
+                    'TMat', 'Grp.merc.', 'UMB', 'Classificação',
+                    'Novo_Indexador', 'Principais MP',
+                    'Categoria', 'Comprador'
+                ]
+                
+                for c in cols_editor:
+                    if c not in df_orphans.columns: df_orphans[c] = None
+
+                col_cfg = {
+                    "Material_Clean": st.column_config.TextColumn("Material", disabled=True),
+                    "Centro": st.column_config.TextColumn("Cen.", disabled=False), 
+                    "Descrição do item": st.column_config.TextColumn("Texto breve", disabled=True, width="large"),
+                    "Novo_Indexador": st.column_config.SelectboxColumn("Indexador *", options=final_opts['indexadores'], required=True),
+                    "TMat": st.column_config.SelectboxColumn("TMat", options=final_opts['tmat']),
+                    "Grp.merc.": st.column_config.SelectboxColumn("Grp.merc.", options=final_opts['grp_merc']),
+                    "UMB": st.column_config.SelectboxColumn("UMB", options=final_opts['umb']),
+                    "Principais MP": st.column_config.SelectboxColumn("Principais MP", options=final_opts['mp']),
+                    "Classificação": st.column_config.SelectboxColumn("Classificação", options=final_opts['classificacoes']),
+                    "Categoria": st.column_config.SelectboxColumn("Categoria", options=final_opts['categorias']),
+                    "Comprador": st.column_config.SelectboxColumn("Comprador", options=final_opts['compradores']),
+                }
+
+                st.caption("📝 Se o item não aparecer no dropdown, cadastre no botão acima.")
+                
+                df_edicao = st.data_editor(
+                    df_orphans[cols_editor],
+                    column_config=col_cfg,
+                    hide_index=True,
+                    use_container_width=True,
+                    num_rows="fixed", 
+                    key="editor_saneamento"
+                )
+
+                # 6. SALVAR
+                if st.button("💾 Salvar Classificações", type="primary", use_container_width=True):
+                    # ... (Lógica de salvamento permanece a mesma) ...
+                    # Vou abreviar aqui para não repetir o código enorme, 
+                    # mantenha o bloco 'if st.button' do passo anterior que estava correto.
+                    df_salvar = df_edicao[df_edicao['Novo_Indexador'].notna() & (df_edicao['Novo_Indexador'] != '')].copy()
+                    
+                    if df_salvar.empty:
+                        st.warning("Preencha o Indexador para salvar.")
+                    else:
+                        try:
+                            with st.spinner("Atualizando cadastros..."):
+                                df_novos_itens = pd.DataFrame()
+                                df_novos_itens['Material'] = df_salvar['Material_Clean']
+                                df_novos_itens['Cen.'] = df_salvar['Centro']
+                                df_novos_itens['Texto breve material'] = df_salvar['Descrição do item']
+                                df_novos_itens['TMat'] = df_salvar['TMat']
+                                df_novos_itens['Grp.merc.'] = df_salvar['Grp.merc.']
+                                df_novos_itens['UMB'] = df_salvar['UMB']
+                                df_novos_itens['Classificação'] = df_salvar['Classificação']
+                                df_novos_itens['Indexador'] = df_salvar['Novo_Indexador']
+                                df_novos_itens['Principais MP'] = df_salvar['Principais MP']
+                                
+                                df_ref_itens_atual = ler_aba_como_df(planilha, "Ref_Itens")
+                                df_ref_itens_atual.columns = df_ref_itens_atual.columns.str.strip()
+                                df_itens_final = pd.concat([df_ref_itens_atual, df_novos_itens], ignore_index=True)
+                                col_mat_itens = next((c for c in df_itens_final.columns if c.lower() == 'material'), 'Material')
+                                df_itens_final = df_itens_final.drop_duplicates(subset=[col_mat_itens], keep='last')
+                                atualizar_aba_completa(planilha, "Ref_Itens", df_itens_final)
+
+                                df_compras_input = df_salvar.dropna(subset=['Categoria', 'Comprador'], how='all')
+                                if not df_compras_input.empty:
+                                    df_novos_comp = pd.DataFrame()
+                                    df_novos_comp['Material'] = df_compras_input['Material_Clean']
+                                    df_novos_comp['Categoria'] = df_compras_input['Categoria']
+                                    df_novos_comp['Comprador'] = df_compras_input['Comprador']
+                                    df_ref_comp_atual = carregar_ref_compradores(planilha)
+                                    df_comp_final = pd.concat([df_ref_comp_atual, df_novos_comp], ignore_index=True)
+                                    df_comp_final = df_comp_final.drop_duplicates(subset=['Material'], keep='last')
+                                    atualizar_aba_completa(planilha, "Ref_Compradores", df_comp_final)
+
+                                st.success(f"✅ Cadastro realizado! {len(df_salvar)} itens atualizados.")
+                                time.sleep(1.5)
+                                st.rerun()
+                        except Exception as e:
+                            st.error(f"Erro ao salvar: {e}")
+
         centros = dados_principais['Centro'].unique().astype(str)
         centros_sel = st.multiselect("Selecione os centros para processamento:", centros, default=centros)
 
-        if st.button("▶️ Processar Tudo (Consolidado)", type="primary", use_container_width=True):
+        st.write("") 
+        if criar_botao_padrao("Processar Tudo (Consolidado)", "▶️", "btn_processar_main"):
             dados_filtrados = dados_principais[dados_principais['Centro'].isin(centros_sel)].copy()
             if dados_filtrados.empty:
                 st.warning("Nenhum dado encontrado para os centros selecionados.")
@@ -610,274 +855,165 @@ else:
             
             st.dataframe(df_display[cols_existentes + cols_restantes], use_container_width=True, hide_index=True, column_config=column_config)
 
-            # ... (Logo após st.dataframe(df_display...) ) ...
 
-        # ... (código anterior do app_teste.py) ...
+           # ... (código anterior dos botões de salvar) ...
 
-    
-        # ... (código anterior do app_teste.py) ...
+            # ==============================================================================
+            # 🛠️ ÁREA DE DESENVOLVEDOR (TOGGLE DISCRETO)
+            # ==============================================================================
 
-
-
-            st.markdown("---")
-            st.header("🔬 Diagnóstico Forense do Item (Com Cálculo)")
-
-            item_debug = st.text_input("Digite o código do item para investigar:", value="10009636000")
-
-            if item_debug and 'resultado' in st.session_state and not st.session_state.resultado.empty:
-                df_res = st.session_state.resultado
-                row_item = df_res[df_res['codigo'].astype(str).str.strip() == str(item_debug).strip()]
-
-                if not row_item.empty:
-                    linha = row_item.iloc[0]
-                    
-                    c1, c2, c3 = st.columns(3)
-                    
-                    # --- 1. DADOS DO ITEM ---
-                    with c1:
-                        st.subheader("1. Item")
-                        st.info(f"**Código:** {linha['codigo']}")
-                        st.write(f"**Indexador:** `{linha['indexador']}`")
-                        st.write(f"**Preço Ant:** R$ {linha['preco_anterior']}")
-                        
-                        raw_date = linha.get('data_preco_anterior')
-                        dt_obj = None
-                        if pd.notna(raw_date):
-                            st.success(f"📅 Data Compra: **{raw_date}**")
-                            try:
-                                dt_obj = pd.to_datetime(raw_date, dayfirst=True)
-                            except: pass
-                        else:
-                            st.error("❌ Data Compra: VAZIO (None)")
-
-                    # --- 2. DADOS DO HISTÓRICO (BASE) ---
-                    with c2:
-                        st.subheader("2. Base (Histórico)")
-                        
-                        hist = st.session_state.get('df_hist_indicadores', pd.DataFrame())
-                        atual = st.session_state.get('df_indicadores', pd.DataFrame())
-                        df_pool = pd.concat([hist, atual], ignore_index=True)
-                        
-                        val_base = 0.0
-
-                        if dt_obj:
-                            mapa_meses = {
-                                "jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
-                                "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12
-                            }
-                            
-                            found = False
-                            for i, r in df_pool.iterrows():
-                                m_str = str(r['Mês']).strip().lower()
-                                m_num = mapa_meses.get(m_str[:3], 0)
-                                if m_num == 0 and m_str.isdigit():
-                                    m_num = int(m_str)
-                                
-                                if str(r['Ano']) == str(dt_obj.year) and m_num == dt_obj.month:
-                                    idx_nome = str(linha['indexador']).strip()
-                                    map_debug_local = {
-                                        'LME - Cobre': 'Cobre',
-                                        'LME - Zinco': 'Zinco',
-                                        'LME - Alumínio': 'Alumínio',
-                                        'LME - Chumbo': 'Chumbo',
-                                        'LME - Níquel': 'Níquel',
-                                        'Dólar': 'Dólar',
-                                        'Euro': 'Euro'
-                                    }
-                                    col_busca = map_debug_local.get(idx_nome, idx_nome)
-                                    val_raw = r.get(col_busca)
-                                    
-                                    if val_raw:
-                                        s = str(val_raw).replace('R$', '').replace('%', '').strip()
-                                        if ',' in s and '.' in s:
-                                            s = s.replace('.', '').replace(',', '.')
-                                        elif ',' in s:
-                                            s = s.replace(',', '.')
-                                        try:
-                                            val_base = float(s)
-                                        except:
-                                            val_base = 0.0
-                                    
-                                    st.success(f"✅ Achei {dt_obj.month}/{dt_obj.year}!")
-
-                                    # ================= DEBUG ORIGINAL (INALTERADO) =================
-                                    print("\n" + "="*40)
-                                    print(f"🔬 DIAGNÓSTICO FORENSE: {idx_nome} (Data: {dt_obj})")
-
-                                    map_debug = {
-                                        'LME - Cobre': 'Cobre',
-                                        'LME - Zinco': 'Zinco',
-                                        'LME - Alumínio': 'Alumínio',
-                                        'LME - Chumbo': 'Chumbo',
-                                        'LME - Níquel': 'Níquel',
-                                        'Dólar': 'Dólar',
-                                        'Euro': 'Euro'
-                                    }
-
-                                    coluna_alvo = map_debug.get(idx_nome, idx_nome)
-                                    print(f"📍 1. Coluna Mapeada: '{coluna_alvo}'")
-
-                                    if coluna_alvo not in df_pool.columns:
-                                        print(f"❌ ERRO CRÍTICO: Coluna '{coluna_alvo}' NÃO existe")
-                                    else:
-                                        print(f"✅ Coluna '{coluna_alvo}' existe")
-
-                                        meses_debug = {
-                                            1:'jan',2:'fev',3:'mar',4:'abr',5:'mai',6:'jun',
-                                            7:'jul',8:'ago',9:'set',10:'out',11:'nov',12:'dez'
-                                        }
-                                        chave_data = f"{dt_obj.year}{meses_debug[dt_obj.month]}"
-                                        print(f"🔑 2. Chave de Busca: '{chave_data}'")
-
-                                        linha_debug = df_pool[
-                                            (df_pool['Ano'].astype(str) == str(dt_obj.year)) &
-                                            (df_pool['Mês'].astype(str).str.contains(meses_debug[dt_obj.month], case=False))
-                                        ]
-
-                                        if linha_debug.empty:
-                                            print("❌ Nenhuma linha encontrada")
-                                        else:
-                                            valor_raw = linha_debug[coluna_alvo].values[0]
-                                            print(f"🔍 3. Valor cru lido: >{valor_raw}<")
-                                            print(f"   Tipo: {type(valor_raw)}")
-                                    print("="*40 + "\n")
-                                    # ================= FIM DEBUG ORIGINAL =================
-
-                                    # >>> DEBUG ADICIONADO — PRÉ-DECISÃO <<<
-                                    print("🧠 PRÉ-DECISÃO")
-                                    print(f"Data válida: {dt_obj is not None}")
-                                    print(f"Base > 0: {val_base > 0}")
-                                    print(f"Indexador: {idx_nome}")
-                                    print(f"Preço Anterior: {linha['preco_anterior']}")
-
-                                    # >>> DEBUG ADICIONADO — VALOR ATUAL <<<
-                                    valor_atual = st.session_state.get('valor_atual_indexador')
-                                    print("📈 VALOR ATUAL")
-                                    print(f"Valor Atual: {valor_atual}")
-                                    print(f"Tipo: {type(valor_atual)}")
-
-                                    # >>> DEBUG ADICIONADO — DECISÃO DINÂMICO VS YTD <<<
-                                    pode_usar_dinamico = all([
-                                        dt_obj is not None,
-                                        val_base > 0,
-                                        isinstance(valor_atual, (int, float))
-                                    ])
-
-                                    print("⚖️ DECISÃO DO SISTEMA")
-                                    print(f"Pode usar Dinâmico? {pode_usar_dinamico}")
-
-                                    if pode_usar_dinamico:
-                                        print("❌ BUG: Mesmo podendo usar DINÂMICO, sistema caiu em YTD")
-                                    else:
-                                        print("ℹ️ YTD usado por falta de dados")
-
-                                    # >>> DEBUG ADICIONADO — CONCLUSÃO <<<
-                                    print("📌 CONCLUSÃO FORENSE")
-                                    print(f"Método correto: {'DINÂMICO' if pode_usar_dinamico else 'YTD'}")
-                                    print("Método usado: YTD")
-                                    print("🧨 ERRO CONFIRMADO")
-
-                                    st.write(f"Valor Base ({idx_nome}):")
-                                    st.code(f"{val_base:.4f}")
-                                    found = True
-                                    break
-                            
-                            if not found:
-                                    st.error("❌ Mês/Ano não encontrado no Pool.")
-                        else:
-                            st.warning("Sem data para buscar base.")
-
-
-                    # --- 3. CÁLCULO E RESULTADO ---
-                    with c3:
-                        st.subheader("3. Conta Final")
-                        
-                        # Pega valor ATUAL
-                        val_atual = 0.0
-                        if not atual.empty:
-                            idx_nome = str(linha['indexador']).strip()
-                            # Recriando o mapa (ou mova a definição para fora se preferir)
-                            map_debug_local = {
-                                'LME - Cobre': 'Cobre', 'LME - Zinco': 'Zinco', 'LME - Alumínio': 'Alumínio',
-                                'LME - Chumbo': 'Chumbo', 'LME - Níquel': 'Níquel', 'Dólar': 'Dólar', 'Euro': 'Euro'
-                            }
-                            col_busca = map_debug_local.get(idx_nome, idx_nome)
-                            raw_atual = atual.iloc[0].get(col_busca) # <--- CORREÇÃO
-                            
-                            # Limpeza _safe_float local
-                            if raw_atual:
-                                s = str(raw_atual).replace('R$', '').replace('%', '').strip()
-                                if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.')
-                                elif ',' in s: s = s.replace(',', '.')
-                                try: val_atual = float(s)
-                                except: val_atual = 0.0
-                        
-                        st.write(f"Valor Atual ({idx_nome}): **{val_atual:.4f}**")
-                        
-                        st.divider()
-                        
-                        # --- CÁLCULO DINÂMICO ---
-                        var_dinamica = 0.0
-                        if val_base > 0 and val_atual > 0:
-                            var_dinamica = (val_atual / val_base) - 1
-                            novo_preco_din = linha['preco_anterior'] * (1 + var_dinamica)
-                            
-                            st.markdown("**🔹 Se usar Dinâmico:**")
-                            st.latex(r"\frac{" + f"{val_atual:.4f}" + r"}{" + f"{val_base:.4f}" + r"} - 1 = " + f"{var_dinamica:.2%}")
-                            st.success(f"Novo Preço: **R$ {novo_preco_din:.2f}**")
-                        else:
-                            st.error("Não foi possível calcular dinâmico (Falta Base ou Atual).")
-
-                        # --- CÁLCULO YTD (O QUE ELE ESTÁ FAZENDO) ---
-                        st.markdown("**🔸 Se usar YTD (Dez/24):**")
-                        var_ytd_raw = linha.get('saving_perc') # Tentativa de inferir ou pegar do indicador
-                        
-                        # Pega do indicador atual a variação YTD oficial
-                        col_var_ytd = f"Variação {idx_nome}"
-                        var_ytd = 0.0
-                        if not atual.empty:
-                            raw_ytd = atual.iloc[0].get(col_var_ytd)
-                            if raw_ytd:
-                                s = str(raw_ytd).replace('%','').replace(',','.')
-                                try: var_ytd = float(s)
-                                except: var_ytd = 0.0
-                                # Ajuste se vier 5.0 em vez de 0.05
-                                if abs(var_ytd) > 2.0: var_ytd = var_ytd / 100
-                        
-                        novo_preco_ytd = linha['preco_anterior'] * (1 + var_ytd)
-                        st.write(f"Variação YTD Tabela: `{var_ytd:.2%}`")
-                        st.warning(f"Novo Preço YTD: **R$ {novo_preco_ytd:.2f}**")
-                        
-                        # VEREDITO
-                        st.divider()
-                        ref_merc_real = linha['ref_merc']
-                        st.metric("REF MERCADO NA TABELA", f"R$ {ref_merc_real:.2f}")
-                        
-                        diff_din = abs(ref_merc_real - (linha['preco_anterior'] * (1 + var_dinamica)))
-                        diff_ytd = abs(ref_merc_real - novo_preco_ytd)
-                        
-                        if diff_din < 0.02:
-                            st.success("✅ O sistema calculou via DINÂMICO!")
-                        elif diff_ytd < 0.02:
-                            st.error("❌ O sistema calculou via YTD (Ignorou a data)!")
-                        else:
-                            st.warning("⚠️ O cálculo não bate com nenhum dos dois.")
-
-                else:
-                    st.warning("Item não encontrado nos resultados.")
-
-            # --- ULTRA DEBUG (USANDO DADOS DA NUVEM) ---
-            if 'inputs_fixos_guardados' in st.session_state:
-                # Pega o histórico da sessão (que agora vem da nuvem)
-                hist_ind = st.session_state.get('df_hist_indicadores')
+            # Renderiza APENAS se o modo estiver ativo
+            if st.session_state.get('show_dev_mode', False):
                 
-                exibir_ultra_debug(
-                    df_resultado=resultado_filtrado, 
-                    df_indicadores=st.session_state.df_indicadores,
-                    inputs_fixos=st.session_state.inputs_fixos_guardados,
-                    df_historico_indicadores=hist_ind 
-                )
-            # ---------------------------------------------------
+                # --- AQUI COMEÇA O SEU CÓDIGO DE DEBUG ORIGINAL ---
+                st.markdown("---")
+                st.header("🔬 Diagnóstico Forense do Item (Com Cálculo)")
+
+                item_debug = st.text_input("Digite o código do item para investigar:", value="10009636000")
+
+                if item_debug and 'resultado' in st.session_state and not st.session_state.resultado.empty:
+                    df_res = st.session_state.resultado
+                    row_item = df_res[df_res['codigo'].astype(str).str.strip() == str(item_debug).strip()]
+
+                    if not row_item.empty:
+                        linha = row_item.iloc[0]
+                        
+                        c1, c2, c3 = st.columns(3)
+                        
+                        # --- 1. DADOS DO ITEM ---
+                        with c1:
+                            st.subheader("1. Item")
+                            st.info(f"**Código:** {linha['codigo']}")
+                            st.write(f"**Indexador:** `{linha['indexador']}`")
+                            st.write(f"**Preço Ant:** R$ {linha['preco_anterior']}")
+                            
+                            raw_date = linha.get('data_preco_anterior')
+                            dt_obj = None
+                            if pd.notna(raw_date):
+                                st.success(f"📅 Data Compra: **{raw_date}**")
+                                try:
+                                    dt_obj = pd.to_datetime(raw_date, dayfirst=True)
+                                except: pass
+                            else:
+                                st.error("❌ Data Compra: VAZIO (None)")
+
+                        # --- 2. DADOS DO HISTÓRICO (BASE) ---
+                        with c2:
+                            st.subheader("2. Base (Histórico)")
+                            
+                            hist = st.session_state.get('df_hist_indicadores', pd.DataFrame())
+                            atual = st.session_state.get('df_indicadores', pd.DataFrame())
+                            df_pool = pd.concat([hist, atual], ignore_index=True)
+                            
+                            val_base = 0.0
+
+                            if dt_obj:
+                                mapa_meses = {
+                                    "jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
+                                    "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12
+                                }
+                                
+                                found = False
+                                for i, r in df_pool.iterrows():
+                                    m_str = str(r['Mês']).strip().lower()
+                                    m_num = mapa_meses.get(m_str[:3], 0)
+                                    if m_num == 0 and m_str.isdigit():
+                                        m_num = int(m_str)
+                                    
+                                    if str(r['Ano']) == str(dt_obj.year) and m_num == dt_obj.month:
+                                        idx_nome = str(linha['indexador']).strip()
+                                        map_debug_local = {
+                                            'LME - Cobre': 'Cobre', 'LME - Zinco': 'Zinco', 'LME - Alumínio': 'Alumínio',
+                                            'LME - Chumbo': 'Chumbo', 'LME - Níquel': 'Níquel', 'Dólar': 'Dólar', 'Euro': 'Euro'
+                                        }
+                                        col_busca = map_debug_local.get(idx_nome, idx_nome)
+                                        val_raw = r.get(col_busca)
+                                        
+                                        if val_raw:
+                                            s = str(val_raw).replace('R$', '').replace('%', '').strip()
+                                            if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.')
+                                            elif ',' in s: s = s.replace(',', '.')
+                                            try: val_base = float(s)
+                                            except: val_base = 0.0
+                                        
+                                        st.success(f"✅ Achei {dt_obj.month}/{dt_obj.year}!")
+                                        st.write(f"Valor Base ({idx_nome}):")
+                                        st.code(f"{val_base:.4f}")
+                                        found = True
+                                        break
+                                
+                                if not found:
+                                        st.error("❌ Mês/Ano não encontrado no Pool.")
+                            else:
+                                st.warning("Sem data para buscar base.")
+
+                        # --- 3. CÁLCULO E RESULTADO ---
+                        with c3:
+                            st.subheader("3. Conta Final")
+                            
+                            val_atual = 0.0
+                            if not atual.empty:
+                                idx_nome = str(linha['indexador']).strip()
+                                map_debug_local = {
+                                    'LME - Cobre': 'Cobre', 'LME - Zinco': 'Zinco', 'LME - Alumínio': 'Alumínio',
+                                    'LME - Chumbo': 'Chumbo', 'LME - Níquel': 'Níquel', 'Dólar': 'Dólar', 'Euro': 'Euro'
+                                }
+                                col_busca = map_debug_local.get(idx_nome, idx_nome)
+                                raw_atual = atual.iloc[0].get(col_busca)
+                                
+                                if raw_atual:
+                                    s = str(raw_atual).replace('R$', '').replace('%', '').strip()
+                                    if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.')
+                                    elif ',' in s: s = s.replace(',', '.')
+                                    try: val_atual = float(s)
+                                    except: val_atual = 0.0
+                            
+                            st.write(f"Valor Atual ({idx_nome}): **{val_atual:.4f}**")
+                            st.divider()
+                            
+                            var_dinamica = 0.0
+                            if val_base > 0 and val_atual > 0:
+                                var_dinamica = (val_atual / val_base) - 1
+                                novo_preco_din = linha['preco_anterior'] * (1 + var_dinamica)
+                                
+                                st.markdown("**🔹 Se usar Dinâmico:**")
+                                st.latex(r"\frac{" + f"{val_atual:.4f}" + r"}{" + f"{val_base:.4f}" + r"} - 1 = " + f"{var_dinamica:.2%}")
+                                st.success(f"Novo Preço: **R$ {novo_preco_din:.2f}**")
+                            else:
+                                st.error("Não foi possível calcular dinâmico.")
+
+                            col_var_ytd = f"Variação {idx_nome}"
+                            var_ytd = 0.0
+                            if not atual.empty:
+                                raw_ytd = atual.iloc[0].get(col_var_ytd)
+                                if raw_ytd:
+                                    s = str(raw_ytd).replace('%','').replace(',','.')
+                                    try: var_ytd = float(s)
+                                    except: var_ytd = 0.0
+                                    if abs(var_ytd) > 2.0: var_ytd = var_ytd / 100
+                            
+                            novo_preco_ytd = linha['preco_anterior'] * (1 + var_ytd)
+                            st.markdown("**🔸 Se usar YTD (Dez Anterior):**")
+                            st.write(f"Variação YTD Tabela: `{var_ytd:.2%}`")
+                            st.warning(f"Novo Preço YTD: **R$ {novo_preco_ytd:.2f}**")
+                            
+                            st.divider()
+                            ref_merc_real = linha['ref_merc']
+                            st.metric("REF MERCADO NA TABELA", f"R$ {ref_merc_real:.2f}")
+
+                    else:
+                        st.warning("Item não encontrado nos resultados.")
+
+                # --- ULTRA DEBUG (USANDO DADOS DA NUVEM) ---
+                if 'inputs_fixos_guardados' in st.session_state:
+                    hist_ind = st.session_state.get('df_hist_indicadores')
+                    
+                    exibir_ultra_debug(
+                        df_resultado=resultado_filtrado, 
+                        df_indicadores=st.session_state.df_indicadores,
+                        inputs_fixos=st.session_state.inputs_fixos_guardados,
+                        df_historico_indicadores=hist_ind 
+                    )
 
             # ... (CÓDIGO ANTERIOR DO ULTRA DEBUG) ...
             
