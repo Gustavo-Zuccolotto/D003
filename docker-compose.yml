@@ -5,7 +5,7 @@ services:
     build: .
     container_name: docol_saving_app
     ports:
-      - "8501:8502"
+      - "8502:8501"
     volumes:
       # Lado Esquerdo: Pasta no SEU computador (Servidor/SharePoint)
       # Lado Direito: Pasta dentro do Docker (NÃO MEXA)
