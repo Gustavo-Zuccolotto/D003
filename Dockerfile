@@ -31,4 +31,4 @@ VOLUME /app/dados_sharepoint
 ENV PASTA_DADOS=/app/dados_sharepoint
 
 # Comando para iniciar
-CMD ["streamlit", "run", "src_teste/app_teste.py", "--server.port=8501", "--server.address=0.0.0.0"]
+CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
