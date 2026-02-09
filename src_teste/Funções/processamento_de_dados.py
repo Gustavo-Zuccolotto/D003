@@ -318,148 +318,7 @@ def adicionar_data(df: pd.DataFrame, df_original: pd.DataFrame) -> pd.DataFrame:
 
     return df
 
-def calcular_mp_vetorizado(df: pd.DataFrame, linha_indicadores: pd.Series) -> pd.Series:
-    """
-    Calcula o custo da Matéria-Prima usando parâmetros do próprio item (taxa_internacao, premio).
-    Não recebe mais 'premio_metal' fixo como argumento.
-    """
-    # 1. Indicadores Econômicos
-    dolar = _safe_float(linha_indicadores.get('Dólar', 0.0) or 0.0)
-    cobre = _safe_float(linha_indicadores.get('Cobre', 0.0) or 0.0)
-    zinco = _safe_float(linha_indicadores.get('Zinco', 0.0) or 0.0)
-    chumbo = _safe_float(linha_indicadores.get('Chumbo', 0.0) or 0.0)
-    niquel = _safe_float(linha_indicadores.get('Níquel', 0.0) or 0.0)
-    paladio = _safe_float(linha_indicadores.get('Paládio', 0.0) or 0.0)
 
-    # 2. Parâmetros do Item (Vêm do merge com Inputs_Itens)
-    # Se não tiver valor na coluna, assume padrões seguros ou 0
-    # taxa_internacao: Padrão 1.18 se vier vazio/zero (para evitar erro em itens antigos)
-    # premio: Padrão 0
-    
-    taxa_int = df['taxa_internacao'].fillna(0)
-    taxa_int = np.where(taxa_int == 0, 1.18, taxa_int) # Fallback para 1.18 se for 0
-    
-    premio_item = df['premio'].fillna(0.0)
-
-    # 3. Preparação da Coluna de Busca
-    mp_col = df['principaismp'].fillna('').astype(str)
-
-    # 4. Condições (Matérias-Primas)
-    condicoes = [
-        mp_col.str.contains("Sucata Bronze", case=False),
-        mp_col.str.contains("Sucata Latao", case=False) | mp_col.str.contains("Sucata Latão", case=False),
-        mp_col.str.contains("Liga Forja", case=False),
-        mp_col.str.contains("Liga CLA", case=False),
-        mp_col.str.contains("baixo chumbo", case=False),
-        mp_col.str.contains("Liga fio máq", case=False) | mp_col.str.contains("Liga cartucho", case=False),
-        mp_col.str.contains("Cobre", case=False) | mp_col.str.contains("Corpo hidrometro", case=False) | mp_col.str.contains("LME - Cobre Prata", case=False),
-        mp_col.str.contains("Níquel", case=False) | mp_col.str.contains("Niquel", case=False),
-        mp_col.str.contains("Paládio", case=False) | mp_col.str.contains("Paladio", case=False),
-        mp_col.str.contains("Zinco", case=False)
-    ]
-
-    # 5. Fórmulas (Agora usando variáveis do Dataframe)
-    resultados = [
-        cobre * dolar * 0.75 / 1000,                                                    # Sucata Bronze
-        cobre * dolar * 0.80 / 1000,                                                    # Sucata Latão
-        (((cobre * 0.59) + (zinco * 0.39) + (chumbo * 0.02)) * dolar) * taxa_int / 1000,# Forja (Usa taxa_int)
-        (((cobre * 0.61) + (zinco * 0.36) + (chumbo * 0.03)) * dolar) * taxa_int / 1000,# CLA (Usa taxa_int)
-        (((cobre * 0.62) + (zinco * 0.36) + (chumbo * 0.02)) * dolar) * taxa_int / 1000,# Baixo Chumbo (Usa taxa_int)
-        (((cobre * 0.63) + (zinco * 0.37)) * dolar) * taxa_int / 1000,                  # Fio Maq/Cartucho (Usa taxa_int)
-        (cobre * dolar) / 1000,                                                         # Cobre Puro
-        (niquel * dolar) / 1000,                                                        # Níquel
-        (paladio * dolar * 5.1) / 31.1035,                                              # Paládio
-        (zinco + premio_item) * dolar / 1000                                            # Zinco (Usa premio_item)
-    ]
-
-    return np.select(condicoes, resultados, default=0.0)
-
-def calcular_ref_mercado_vetorizado(df, ind_atual, ind_anterior):
-    """
-    Calcula o valor de referência usando APENAS parâmetros das colunas do item.
-    Não usa mais inputs globais nem listas de exceção hardcoded.
-    """
-    try:
-        # 1. Parâmetros Econômicos
-        tbf_estimada = ind_atual.get('TBF Estimada', 0.0)
-        tbf_decimal = 0.0
-        try:
-             tbf_decimal = _safe_float(tbf_estimada) / 100 if pd.notna(tbf_estimada) else 0.0
-        except: tbf_decimal = 0.0
-
-        # 2. Tratamento de Nulos nos Inputs do Item
-        df['preco_anterior'] = df['preco_anterior'].fillna(0)
-        df['numero_dias'] = df['numero_dias'].fillna(30) 
-        df['mercado_perc'] = df['mercado_perc'].apply(_safe_float).replace(0, 1.0).fillna(1.0)
-        df['mo_base_tm'] = pd.to_numeric(df['mo_base_tm'], errors='coerce').fillna(0.0)
-        
-        # Garante que as colunas novas existam e sejam float
-        for col in ['mo', 'pf', 'frete']:
-            if col not in df.columns: df[col] = 0.0
-            df[col] = df[col].fillna(0.0)
-
-        condicao_tem_mp = df['principaismp'].notna() & (df['principaismp'] != "")
-
-        # ---------------------------------------------------------
-        # LÓGICA 1: COMMODITIES (HÍBRIDA)
-        # ---------------------------------------------------------
-        
-        # A) Matéria-Prima (Já puxa premio e taxa_internacao do df internamente)
-        mp_ant = calcular_mp_vetorizado(df, ind_anterior)
-        
-        # B) Mão de Obra (MO)
-        # Usa a coluna 'mo' (percentual) do item
-        # Se 'mo' for 0 na planilha, o acrescimo será 0.
-        mdo_final = df['mo_base_tm'] * (1 + df['mo']) 
-        
-        # C) Perda de Fusão
-        # Usa a coluna 'pf' (percentual) do item
-        perda_fusao_valor = mp_ant * df['pf']
-        
-        # D) Financeiro
-        # Incide sobre a soma dos custos anteriores
-        fator_tempo = df['numero_dias'] / 30.0
-        taxa_composta = (1 + tbf_decimal) ** fator_tempo - 1
-        taxa_financeira_valor = (mp_ant + perda_fusao_valor + mdo_final) * taxa_composta
-        
-        # E) Frete
-        # Usa a coluna 'frete' (percentual) do item.
-        # Se o item tiver 0% na planilha, o frete será 0. Se tiver 3.4%, será calculado.
-        # Não existem mais listas de exceção!
-        base_frete = mp_ant + mdo_final + perda_fusao_valor + taxa_financeira_valor
-        frete_valor = base_frete * df['frete']
-        
-        # F) Soma Final
-        soma_bruta = mp_ant + frete_valor + taxa_financeira_valor + mdo_final + perda_fusao_valor
-        ref_merc_com_mp = soma_bruta * df['mercado_perc']
-
-        # ---------------------------------------------------------
-        # LÓGICA 2: INDEXADORES (YTD)
-        # ---------------------------------------------------------
-        variacao_map = {}
-        for idx_ind, val in ind_atual.items():
-            valor_base = _safe_float(val)
-            chave_limpa = str(idx_ind).replace('Variação ', '').strip()
-            if chave_limpa.upper() == 'IGP-M':
-                valor_final = valor_base / 100.0
-            else:
-                valor_final = valor_base
-            variacao_map[chave_limpa] = valor_final
-            variacao_map[str(idx_ind).strip()] = valor_final
-        
-        variacao_aplicada = df['indexador'].map(variacao_map).fillna(0)
-        ref_sem_mp = df['preco_anterior'] * (1 + variacao_aplicada)
-
-        # ---------------------------------------------------------
-        # CONSOLIDAÇÃO
-        # ---------------------------------------------------------
-        df['ref_merc'] = np.where(condicao_tem_mp, ref_merc_com_mp, ref_sem_mp)
-
-        return df
-
-    except Exception as e:
-        st.error(f"Erro no cálculo de Ref Mercado: {e}")
-        return df
 
 # --- FUNÇÃO ATUALIZADA COM LÓGICA DE PRAZO DE FORNECEDOR (SEM REMOVER NADA) ---
 # --- CÁLCULOS CENTRAIS (VERSÃO INDIVIDUALIZADA POR ITEM) ---
@@ -514,7 +373,7 @@ def calcular_mp_vetorizado(df: pd.DataFrame, linha_indicadores: pd.Series) -> pd
         (((cobre * 0.63) + (zinco * 0.37)) * dolar) * taxa_int / 1000,                  # Fio Maq/Cartucho (Usa taxa_int)
         (cobre * dolar) / 1000,                                                         # Cobre Puro
         (niquel * dolar) / 1000,                                                        # Níquel
-        (paladio * dolar * 5.1) / 31.1035,                                              # Paládio
+        (paladio * dolar ) / 31.1035,                                                   # Paládio
         (zinco + premio_item) * dolar / 1000                                            # Zinco (Usa premio_item)
     ]
 
@@ -1325,6 +1184,25 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                         ni = get_ind(ind_anterior_imediato, 'Níquel')
                         pal = get_ind(ind_anterior_imediato, 'Paládio')
                         
+                        # --- EXIBIÇÃO DOS METAIS DE REFERÊNCIA (NOVO) ---
+                        mes_ref = ind_anterior_imediato.get('Mês', 'ND')
+                        ano_ref = ind_anterior_imediato.get('Ano', 'ND')
+                        st.info(f"🗓️ **Mês de Referência:** {mes_ref}/{ano_ref}")
+                        
+                        k1, k2, k3 = st.columns(3)
+                        with k1:
+                            st.markdown(f"**Dólar:** {dol:.4f}")
+                            st.markdown(f"**Cobre:** {cu:.2f}")
+                        with k2:
+                            st.markdown(f"**Zinco:** {zn:.2f}")
+                            st.markdown(f"**Chumbo:** {pb:.2f}")
+                        with k3:
+                            st.markdown(f"**Níquel:** {ni:.2f}")
+                            st.markdown(f"**Paládio:** {pal:.2f}")
+                        
+                        st.divider()
+                        # ------------------------------------------------
+                        
                         mp_nome = str(item['principaismp']).upper()
                         mp_calc = 0.0
                         
@@ -1336,38 +1214,47 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                         
                         # --- FÓRMULAS DE MP COMPLETAS (SEM CORTES) ---
                         if "SUCATA LATAO" in mp_nome or "SUCATA LATÃO" in mp_nome:
+                            st.markdown("**Fórmula:** (Cobre * Dólar) / 1000")
                             mp_calc = (cu * dol ) / 1000
                             st.code(f"MP = ({cu:.2f} * {dol:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "SUCATA BRONZE" in mp_nome:
+                            st.markdown("**Fórmula:** (Cobre * Dólar) / 1000")
                             mp_calc = (cu * dol) / 1000
                             st.code(f"MP = ({cu:.2f} * {dol:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "LIGA CLA" in mp_nome:
+                            st.markdown("**Fórmula:** ((Cu * 61%) + (Zn * 36%) + (Pb * 3%)) * Dólar * Taxa / 1000")
                             mix = (cu*0.61) + (zn*0.36) + (pb*0.03)
                             mp_calc = (mix * dol * taxa_int) / 1000
                             st.code(f"MP = ({mix:.2f} * {dol:.4f} * {taxa_int:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "LIGA FORJA" in mp_nome:
+                            st.markdown("**Fórmula:** ((Cu * 59%) + (Zn * 39%) + (Pb * 2%)) * Dólar * Taxa / 1000")
                             mix = (cu*0.59) + (zn*0.39) + (pb*0.02)
                             mp_calc = (mix * dol * taxa_int) / 1000
                             st.code(f"MP = ({mix:.2f} * {dol:.4f} * {taxa_int:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "BAIXO CHUMBO" in mp_nome:
+                            st.markdown("**Fórmula:** ((Cu * 62%) + (Zn * 36%) + (Pb * 2%)) * Dólar * Taxa / 1000")
                             mix = (cu*0.62) + (zn*0.36) + (pb*0.02)
                             mp_calc = (mix * dol * taxa_int) / 1000
                             st.code(f"MP = ({mix:.2f} * {dol:.4f} * {taxa_int:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "FIO MÁQ" in mp_nome or "CARTUCHO" in mp_nome:
+                            st.markdown("**Fórmula:** ((Cu * 63%) + (Zn * 37%)) * Dólar * Taxa / 1000")
                             mix = (cu*0.63) + (zn*0.37)
                             mp_calc = (mix * dol * taxa_int) / 1000
                             st.code(f"MP = ({mix:.2f} * {dol:.4f} * {taxa_int:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "ZINCO" in mp_nome:
-                            # Agora usa o prêmio do item se houver
+                            st.markdown("**Fórmula:** ((Zinco + Prêmio) * Dólar) / 1000")
                             mp_calc = ((zn + premio_item) * dol) / 1000
                             st.code(f"MP = (({zn:.2f} + {premio_item:.2f}) * {dol:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "NÍQUEL" in mp_nome or "NIQUEL" in mp_nome:
+                            st.markdown("**Fórmula:** (Níquel * Dólar) / 1000")
                             mp_calc = (ni * dol) / 1000
                             st.code(f"MP = ({ni:.2f} * {dol:.4f}) / 1000 = {mp_calc:.4f}")
                         elif "PALÁDIO" in mp_nome or "PALADIO" in mp_nome:
+                            st.markdown("**Fórmula:** (Paládio * Dólar * 5.1) / 31.1035")
                             mp_calc = (pal * dol * 5.1) / 31.1035
                             st.code(f"MP = ({pal:.2f} * {dol:.4f} * 5.1) / 31.1035 = {mp_calc:.4f}")
                         elif "COBRE" in mp_nome: 
+                            st.markdown("**Fórmula:** (Cobre * Dólar) / 1000")
                             mp_calc = (cu * dol) / 1000
                             st.code(f"MP = ({cu:.2f} * {dol:.4f}) / 1000 = {mp_calc:.4f}")
                         
@@ -1521,4 +1408,4 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
             auditar_exemplo(ex.iloc[0], 'louca')
         else:
             st.warning("⚠️ Louças encontradas mas com preço zerado.")
-            auditar_exemplo(loucas.iloc[0], 'louca')
+            auditar_exemplo(loucas.iloc[0], 'louca')    

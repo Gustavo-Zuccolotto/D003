@@ -92,12 +92,13 @@ def renderizar_configuracoes():
     
     st.info(f"💡 Editando arquivo local: `{planilha}`")
 
-    # --- DEFINIÇÃO DAS 4 ABAS (MO GERAL EXTINTA) ---
-    tab1, tab2, tab3, tab4 = st.tabs([
+    # --- DEFINIÇÃO DAS 5 ABAS (ADICIONADO MO TM) ---
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "📅 Prazos & País", 
         "📦 Cadastros & Custos", 
         "🛒 Ref. Compras (Histórico)",
-        "📈 Inputs Anuais"
+        "📈 Inputs Anuais",
+        "🛠️ MO TM"
     ])
 
     # ---------------------------------------------------------------------
@@ -143,7 +144,29 @@ def renderizar_configuracoes():
     # ABA 2: CADASTROS & CUSTOS (ITEM)
     # ---------------------------------------------------------------------
     with tab2:
-        st.subheader("Ref. Itens (Cadastro Geral)")
+        # --- 1. CABEÇALHO SUPERIOR COM ÍCONE ---
+        # Criamos as colunas aqui para o ícone ficar ao lado de "Ref. Itens"
+        c_titulo_ref, c_help_ref = st.columns([0.9, 0.1])
+
+        with c_titulo_ref:
+            st.subheader("Ref. Itens (Cadastro Geral)")
+
+        with c_help_ref:
+            # O balãozinho de ajuda fica aqui
+            # DICA: O texto deve ficar encostado na margem esquerda dentro das aspas 
+            # para não virar "código".
+            msg_help = """**💡 Guia de Indexadores**
+
+            🔹 Inox → LME - Níquel
+            🔹 Latão → Cobre
+            🔹 Importados → Euro ou Dólar
+            🔹 O-ring → IGP-M
+            🔹 Solda → Prata
+            🔹 Eletrônicos → Cobre"""
+            
+            st.markdown("## ℹ️", help=msg_help)
+
+        # --- TABELA 1: REF ITENS ---
         try:
             df_ref = ler_aba_como_df(planilha, "Ref_Itens")
             df_ref_edit = st.data_editor(df_ref, key="ed_ref", num_rows="dynamic", use_container_width=True)
@@ -154,11 +177,15 @@ def renderizar_configuracoes():
 
         st.divider()
         
+        # --- 2. CABEÇALHO DA SEGUNDA TABELA (SIMPLES) ---
+        # Aqui usamos apenas o subheader normal, sem colunas extras, para não duplicar
         st.subheader("Inputs Itens (Preços, Taxas, MO, Frete)")
+
+        # --- TABELA 2: INPUTS ITENS ---
         try:
             df_input_it = ler_aba_como_df(planilha, "Inputs_Itens")
             
-            # Tratamento numérico para o editor (com a lógica inteligente)
+            # Tratamento numérico para o editor
             cols_percent = ['mo', 'pf', 'frete', 'mercado_perc']
             cols_valor = ['premio', 'taxa_internacao', 'numero_dias']
             
@@ -223,14 +250,7 @@ def renderizar_configuracoes():
                  def limpar_preco_compras(val):
                     if pd.isna(val) or str(val).strip() == '': return 0.0
                     s = str(val).replace('R$', '').strip()
-                    
-                    # Se tem vírgula (ex: 1.000,50), é formato BR -> Tira ponto milhar, troca vírgula
-                    if ',' in s:
-                        s = s.replace('.', '').replace(',', '.')
-                    
-                    # Se NÃO tem vírgula (ex: 1000.50 ou 2.79), já é formato US -> Mantém o ponto!
-                    # O erro antes era remover o ponto aqui cegamente.
-                    
+                    if ',' in s: s = s.replace('.', '').replace(',', '.')
                     try: return float(s)
                     except: return 0.0
 
@@ -250,7 +270,6 @@ def renderizar_configuracoes():
 
             # --- BOTÃO SALVAR ---
             if st.button(f"💾 Salvar Ref_Compras"):
-                # A função atualizar_aba_completa converte de volta para texto compatível com Excel
                 atualizar_aba_completa(planilha, nome_aba_compras, df_compras_edit)
                 st.success("Base de Compras atualizada com sucesso!")
                 time.sleep(1)
@@ -311,6 +330,47 @@ def renderizar_configuracoes():
 
         except Exception as e:
             st.error(f"Erro ao carregar Inputs Anuais: {e}")
+
+    # ---------------------------------------------------------------------
+    # ABA 5: MO TM (MÃO DE OBRA TEMPO MÁQUINA)
+    # ---------------------------------------------------------------------
+    with tab5:
+        st.subheader("🛠️ Mão de Obra e Tempo Máquina (MO TM)")
+        try:
+            df_mo_tm = ler_aba_como_df(planilha, "MO TM")
+            
+            # Limpeza do Código e MO Base
+            if 'mo_base_tm' in df_mo_tm.columns:
+                # Remove R$ e limpa espaços
+                df_mo_tm['mo_base_tm'] = df_mo_tm['mo_base_tm'].astype(str).str.replace('R$', '').str.strip()
+                
+                # Tratamento de Ponto/Vírgula (Igual às outras abas)
+                def converter_mo(x):
+                    if ',' in x: return x.replace('.', '').replace(',', '.')
+                    return x
+                
+                df_mo_tm['mo_base_tm'] = df_mo_tm['mo_base_tm'].apply(converter_mo)
+                df_mo_tm['mo_base_tm'] = pd.to_numeric(df_mo_tm['mo_base_tm'], errors='coerce').fillna(0.0)
+
+            # Editor
+            df_mo_tm_edit = st.data_editor(
+                df_mo_tm,
+                key="ed_mo_tm",
+                num_rows="dynamic",
+                use_container_width=True,
+                column_config={
+                    "codigo": st.column_config.TextColumn("Código"),
+                    "mo_base_tm": st.column_config.NumberColumn("MO Base TM", format="R$ %.4f", step=0.001)
+                }
+            )
+
+            if st.button("💾 Salvar MO TM"):
+                # Salva usando a função que já formata para o Excel
+                atualizar_aba_completa(planilha, "MO TM", df_mo_tm_edit)
+                st.success("✅ Tabela MO TM atualizada com sucesso!")
+
+        except Exception as e:
+            st.error(f"Erro ao carregar MO TM: {e}")
 
 # --- RENDERIZAÇÃO DAS TELAS ---
 
