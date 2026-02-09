@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  app_saving:
+    build: .
+    container_name: docol_saving_app
+    ports:
+      - "8501:8502"
+    volumes:
+      # Lado Esquerdo: Pasta no SEU computador (Servidor/SharePoint)
+      # Lado Direito: Pasta dentro do Docker (NÃO MEXA)
+      - ./Integração google sheets:/app/dados_sharepoint
+    environment:
+      - PASTA_DADOS=/app/dados_sharepoint
+    restart: unless-stopped

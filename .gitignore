@@ -1,0 +1,19 @@
+# --- SEGURANÇA ---
+# Ignora o arquivo de variáveis de ambiente que contém seu JSON de acesso
+.env
+
+# --- PYTHON ---
+# Ignora pastas de ambientes virtuais
+venv/
+.venv/
+env/
+
+# Ignora arquivos de cache do Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# --- SISTEMA ---
+# Ignora arquivos temporários do sistema operacional
+.DS_Store
+Thumbs.db

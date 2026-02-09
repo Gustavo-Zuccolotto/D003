@@ -386,7 +386,7 @@ else:
     col_titulo, col_controles = st.columns([0.80, 0.20])
 
     with col_titulo:
-        st.markdown(f"<h1 class='main-title'> Saving Consolidado (Itens + Louças)</h1>", unsafe_allow_html=True)
+        st.markdown(f"<h1 class='main-title'> Saving Consolidado </h1>", unsafe_allow_html=True)
 
     with col_controles:
         # Espaçamento para alinhar verticalmente
@@ -1100,7 +1100,6 @@ else:
 
                             # MENSAGEM FINAL DE SUCESSO
                             if sucesso_detalhe and sucesso_item:
-                                st.balloons()
                                 st.success("✅ Processo concluído! Dados salvos no Excel.")
                                 if sucesso_ind:
                                     st.caption("Indicadores econômicos também foram salvos.")
