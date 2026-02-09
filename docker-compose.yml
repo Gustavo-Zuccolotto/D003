@@ -9,7 +9,7 @@ services:
     volumes:
       # Lado Esquerdo: Pasta no SEU computador (Servidor/SharePoint)
       # Lado Direito: Pasta dentro do Docker (NÃO MEXA)
-      - ./Integração google sheets:/app/dados_sharepoint
+      - ./C:\Users\terc.relatorio.neo\Docol Metais Sanitários Ltda\D002 - Documents:/app/dados_sharepoint
     environment:
       - PASTA_DADOS=/app/dados_sharepoint
     restart: unless-stopped
