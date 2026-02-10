@@ -32,8 +32,7 @@ def exibir_botao_voltar(is_home=False):
         return True
     return False
 
-def botao_salvar_sheets():
-    return criar_botao_padrao("Salvar no Google Sheets", "💾", "salvar_sheets")
+
 
 def botao_download():
     return criar_botao_padrao("Baixar Relatório Processado", "📥", "download_relatorio")

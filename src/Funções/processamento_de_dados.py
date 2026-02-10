@@ -45,7 +45,6 @@ def calcular_inflacao_acumulada(df_historico, indicador_nome, data_inicio, data_
             
     return fator_acumulado - 1 # Retorna a variação total (ex: 0,025 para 2,5%)
 
-# Coloque isso logo após os imports
 def _safe_float(val):
     """Garante que números com vírgula (BR) ou ponto (US) sejam lidos corretamente."""
     try:
@@ -66,10 +65,8 @@ def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
         
     df_filtrado = df_original.copy()
 
-    # --- CORREÇÃO SUCATA (Início) ---
     # Normaliza o Material ANTES de qualquer filtro
     df_filtrado['Material'] = df_filtrado['Material'].astype(str).str.strip().str.replace(r'\D+', '', regex=True).str.lstrip('0')
-    # --- CORREÇÃO SUCATA (Fim) ---
 
     # Verifica se a coluna CFOP existe antes de tentar converter
     if 'CFOP' in df_filtrado.columns:
@@ -136,7 +133,7 @@ def normalizar_quantidades(df_filtrado: pd.DataFrame, mapa_conversao: dict) -> p
         if unidade in CONVERSOES_SIMPLES:
             return CONVERSOES_SIMPLES[unidade]
             
-        # 2. Tenta conversão complexa (AGORA USANDO O DICIONÁRIO)
+        # 2. Tenta conversão complexa 
         fator = mapa_conversao.get(tupla_item)
         
         if fator is not None and pd.notna(fator):
@@ -184,7 +181,7 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         .str.lstrip('0')
     )
 
-    # --- NOVO: Captura de UF e Fornecedor (Mantendo para Itens e Louças) ---
+    # Captura de UF e Fornecedor (Mantendo para Itens e Louças) ---
     if 'UF' in df.columns:
         df['uf'] = df['UF'].fillna('ND').astype(str).str.strip().str.upper()
     else:
@@ -242,13 +239,6 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     # Preenche com 0 onde não tem frete
     df_final = df_final.fillna(0)
 
-    # --- 4.5. REGRA DE EXCEÇÃO ---
-    # Zera o frete especificamente para o item 10001073000
-    item_sem_frete = '10001073000'
-    mask_excecao = df_final['Material'] == item_sem_frete
-    if mask_excecao.any():
-        df_final.loc[mask_excecao, 'valor_frete_total'] = 0
-    # ------------------------------------
 
     # --- 5. Lógica de Totais e Preço Unitário ---
     df_final['valor_liquido'] = df_final['valor_item_total'] + df_final['valor_frete_total']
@@ -295,7 +285,6 @@ def obter_indicadores(df_indicadores: pd.DataFrame):
     ]
     
     if anterior_df.empty:
-        # --- ALTERAÇÃO AQUI: Mudei a mensagem para None ---
         mensagem = None 
         # A lógica de fallback continua funcionando (retorna 'atual' duas vezes), 
         # mas sem avisar o usuário.
@@ -320,13 +309,11 @@ def adicionar_data(df: pd.DataFrame, df_original: pd.DataFrame) -> pd.DataFrame:
 
 
 
-# --- FUNÇÃO ATUALIZADA COM LÓGICA DE PRAZO DE FORNECEDOR (SEM REMOVER NADA) ---
 # --- CÁLCULOS CENTRAIS (VERSÃO INDIVIDUALIZADA POR ITEM) ---
 
 def calcular_mp_vetorizado(df: pd.DataFrame, linha_indicadores: pd.Series) -> pd.Series:
     """
     Calcula o custo da Matéria-Prima usando parâmetros do próprio item (taxa_internacao, premio).
-    Não recebe mais 'premio_metal' fixo como argumento.
     """
     # 1. Indicadores Econômicos
     dolar = _safe_float(linha_indicadores.get('Dólar', 0.0) or 0.0)
@@ -383,8 +370,7 @@ def calcular_mp_vetorizado(df: pd.DataFrame, linha_indicadores: pd.Series) -> pd
 def calcular_ref_mercado_vetorizado(df, ind_atual, ind_anterior):
     """
     Calcula o valor de referência usando APENAS parâmetros das colunas do item.
-    Não usa mais inputs globais nem listas de exceção hardcoded.
-    """
+    Lógica híbrida: se o item tiver MP, usa a lógica completa com MP."""
     try:
         # 1. Parâmetros Econômicos
         tbf_estimada = ind_atual.get('TBF Estimada', 0.0)
@@ -604,7 +590,7 @@ def processar_itens_refatorado(
             except Exception:
                 continue
 
-    # 8. Finalização (CORRIGIDO: PERMITE SAVING MESMO SEM PREÇO ANTERIOR)
+    # 8. Finalização 
     cols_calc = ['ref_merc', 'quantidade', 'valor_liquido']
     df_processado[cols_calc] = df_processado[cols_calc].apply(pd.to_numeric, errors='coerce')
     
@@ -614,7 +600,6 @@ def processar_itens_refatorado(
     denominador = df_processado['valor_liquido'].replace(0, np.nan)
     df_processado['saving_perc'] = (df_processado['saving'] / denominador)
     
-    # --- CORREÇÃO AQUI: Removemos a trava do preco_anterior <= 0 ---
     # Só invalidamos o saving se o Reference Market for Zero ou Negativo.
     # Para commodities, o ref_merc é calculado independente do histórico.
     no_calc = (df_processado['ref_merc'].fillna(0) <= 0)
@@ -652,8 +637,6 @@ def processar_itens_refatorado(
     return df_processado[final_cols]
 
 
-# --- FUNÇÃO MODIFICADA (Ordem do pipeline corrigida) ---
-# @st.cache_data
 def processar_loucas_refatorado(df_original, dados_ref_loucas, df_indicadores, df_conversao, df_historico_indicadores=None):
     """
     Processa itens de Louças com lógica de variação dinâmica (Dólar e IPC China ACUMULADO).
@@ -719,10 +702,23 @@ def processar_loucas_refatorado(df_original, dados_ref_loucas, df_indicadores, d
     # 6. CÁLCULO DINÂMICO LINHA A LINHA
     resultados_ref = []
     
-    # Prepara data atual para cálculo de inflação
-    mes_atual_num = MESES_MAP.get(ind_atual.get('Mês'), datetime.now().month)
+    # --- CORREÇÃO DE MÊS APLICADA AQUI ---
+    MESES_REV = {
+        "jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
+        "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12
+    }
+    
+    # Pega o mês da planilha (ex: "out") e converte para número (10)
+    mes_raw = str(ind_atual.get('Mês', '')).lower().strip()
+    if mes_raw.isdigit():
+        mes_atual_num = int(mes_raw)
+    else:
+        # Se for "out", o MESES_REV vai achar o 10. 
+        mes_atual_num = MESES_REV.get(mes_raw[:3], datetime.now().month)
+
     ano_atual_num = int(ind_atual.get('Ano', datetime.now().year))
     data_consulta = pd.to_datetime(f"{ano_atual_num}-{mes_atual_num:02d}-01")
+    # -------------------------------------
 
     for idx, row in df_processado.iterrows():
         preco_ant = row.get('preco_anterior', 0.0)
@@ -790,7 +786,6 @@ def calcular_saving_loucas_vetorizado(df: pd.DataFrame, df_indicadores: pd.DataF
     if df.empty:
         return df
 
-    # --- CORREÇÃO: Busca segura da linha ATUAL (onde estão os dados YTD) ---
     ind_atual = pd.Series()
     
     if 'Tipo_Linha' in df_indicadores.columns:
@@ -809,8 +804,6 @@ def calcular_saving_loucas_vetorizado(df: pd.DataFrame, df_indicadores: pd.DataF
     # VALORES CRUS + DEBUG
     ipc_raw   = ind_atual.get('IPC China', np.nan)
     dolar_raw = ind_atual.get('Variação Dólar', np.nan)
-
-    # print(f"[DEBUG LOUÇAS] IPC China (raw) = {ipc_raw}") # Descomente se quiser ver no terminal
 
     # Proteção robusta (O IPC agora vem como decimal do buscar_ipc, ex: 0.025)
     # Se vier > 1 (ex: 2.5), divide por 100. Se vier < 1 (ex: 0.025), mantém.
@@ -1049,8 +1042,10 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
         try:
             mes = data.month
             ano = data.year
-            MESES_REV = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
-                         "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+            MESES_REV = {
+                "jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
+                "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12
+            }
             
             mask_ano = df['Ano'].astype(str).str.strip() == str(ano).strip()
             df_ano = df[mask_ano]
@@ -1084,6 +1079,26 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
              ind_atual = df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].iloc[0] if not df_indicadores[df_indicadores['Tipo_Linha'] == 'ATUAL'].empty else df_indicadores.iloc[0]
         else:
              ind_atual = df_indicadores.iloc[0]
+
+        MESES_REV_DEBUG = {
+            "jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6,
+            "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12,
+            "janeiro": 1, "fevereiro": 2, "março": 3, "abril": 4, "maio": 5, "junho": 6,
+            "julho": 7, "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12
+        }
+        
+        mes_raw_dbg = str(ind_atual.get('Mês', '')).lower().strip()
+        
+        # Lógica inteligente: se for número usa, se for texto traduz
+        if mes_raw_dbg.isdigit():
+            mes_atual_dbg = int(mes_raw_dbg)
+        else:
+            mes_atual_dbg = MESES_REV_DEBUG.get(mes_raw_dbg[:3], datetime.now().month)
+        
+        ano_atual_dbg = int(ind_atual.get('Ano', datetime.now().year))
+        
+        # ESTA É A VARIÁVEL QUE VAI SALVAR O CÁLCULO
+        data_ref_debug = pd.to_datetime(f"{ano_atual_dbg}-{mes_atual_dbg:02d}-01")
         
         # Pool
         df_pool = df_historico_indicadores.copy() if df_historico_indicadores is not None else pd.DataFrame()
@@ -1304,8 +1319,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                                     dt_obj = pd.to_datetime(data_compra_raw, dayfirst=True)
                                     mes_atual_num = MESES_MAP.get(ind_atual['Mês'], datetime.now().month)
                                     ano_atual_num = int(ind_atual['Ano'])
-                                    data_proc = pd.to_datetime(f"{ano_atual_num}-{mes_atual_num:02d}-01")
-                                    var = calcular_inflacao_acumulada(df_pool, 'IGP-M', dt_obj, data_proc)
+                                    var = calcular_inflacao_acumulada(df_pool, 'IGP-M', dt_obj, data_ref_debug)                                   
                                     msg_metodo = "Acumulado Real (Desde Compra)"
                                 else:
                                     raise Exception("Sem data")
@@ -1348,8 +1362,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                                 dt_obj = pd.to_datetime(data_compra, dayfirst=True)
                                 mes_atual_num = MESES_MAP.get(ind_atual['Mês'], datetime.now().month)
                                 ano_atual_num = int(ind_atual['Ano'])
-                                data_proc = pd.to_datetime(f"{ano_atual_num}-{mes_atual_num:02d}-01")
-                                var_ipc_acum = calcular_inflacao_acumulada(df_pool, 'IPC China', dt_obj, data_proc)
+                                var_ipc_acum = calcular_inflacao_acumulada(df_pool, 'IPC China', dt_obj, data_ref_debug)
                                 if var_ipc_acum != 0:
                                     ipc = var_ipc_acum
                                     msg_ipc = "Acumulado Real"

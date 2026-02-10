@@ -5,14 +5,17 @@ import time
 import traceback
 from openpyxl import load_workbook
 
-# --- CONFIGURAÇÃO DE CAMINHOS (DOCKER/LOCAL) ---
-# --- CONFIGURAÇÃO DE CAMINHOS (DOCKER/LOCAL) ---
-# Se não achar a variável de ambiente (Docker), usa a pasta local "Integração google sheets"
 PASTA_DADOS = os.getenv("PASTA_DADOS", "Integração google sheets")
 
 # Nome exato do seu arquivo
 NOME_ARQUIVO = "Base de Dados - Saving.xlsx"
 CAMINHO_ARQUIVO = os.path.join(PASTA_DADOS, NOME_ARQUIVO)
+
+
+def configurar_caminho_local():
+    """Garante que a pasta/arquivo existem e retorna o caminho."""
+    _garantir_caminho()
+    return CAMINHO_ARQUIVO
 
 def _garantir_caminho():
     """Garante que a pasta e o arquivo Excel existam."""
@@ -26,14 +29,6 @@ def _garantir_caminho():
                 pd.DataFrame().to_excel(writer, sheet_name='Init', index=False)
         except Exception as e:
             print(f"Erro ao criar arquivo inicial: {e}")
-
-def autenticar_google_sheets():
-    """
-    Função mantida para compatibilidade com o app_teste.py.
-    Retorna (None, CAMINHO_ARQUIVO) em vez de (client, planilha_google).
-    """
-    _garantir_caminho()
-    return None, CAMINHO_ARQUIVO
 
 def _formatar_apenas_novos(valor):
     """Formata números para o padrão Brasileiro (Vírgula como decimal)."""
@@ -51,7 +46,7 @@ def _formatar_apenas_novos(valor):
     except:
         return val_str
 
-def _limpar_numero_sheets(valor):
+def _limpar_numero_local(valor):
     """Converte string BR (com vírgula) para float Python."""
     if pd.isna(valor): return 0.0
     s = str(valor).strip()
@@ -67,7 +62,7 @@ def _limpar_numero_sheets(valor):
     except:
         return 0.0
 
-def salvar_dados_sheets(planilha, modo, dados):
+def salvar_dados_local(planilha, modo, dados):
     """
     Lê o histórico do Excel local, remove o mês atual (para evitar duplicata) e salva.
     'planilha' aqui é o caminho do arquivo (string).
@@ -125,8 +120,8 @@ def salvar_dados_sheets(planilha, modo, dados):
         traceback.print_exc()
         raise Exception(f"Erro ao salvar Excel local: {str(e)}")
 
-def salvar_indicadores_sheets(planilha, df_indicadores):
-    """Salva indicadores no Excel local."""
+def salvar_indicadores_local(planilha, df_indicadores):
+    """Salva indicadores no Excel local, garantindo que apenas o ULTIMO seja 'ATUAL'."""
     caminho = planilha
     nome_aba = 'Indicadores_Economicos'
     
@@ -135,8 +130,11 @@ def salvar_indicadores_sheets(planilha, df_indicadores):
     try:
         linha_atual = df_indicadores.iloc[[0]].copy()
         
+        # 1. Garante que a linha nova é a ATUAL
+        linha_atual['Tipo_Linha'] = 'ATUAL' 
+        
         # Formatação
-        cols_ignorar = ['Ano', 'Mês', 'Data Consulta', 'Mês Ref. Anterior']
+        cols_ignorar = ['Ano', 'Mês', 'Data Consulta', 'Mês Ref. Anterior', 'Tipo_Linha']
         for col in linha_atual.columns:
             if col not in cols_ignorar:
                 linha_atual[col] = linha_atual[col].apply(_formatar_apenas_novos)
@@ -145,19 +143,25 @@ def salvar_indicadores_sheets(planilha, df_indicadores):
         ano_ref = str(linha_atual['Ano'].iloc[0])
         mes_ref = str(linha_atual['Mês'].iloc[0])
 
-        # Lê histórico
+        # 2. Lê histórico existente
         try:
             df_hist = pd.read_excel(caminho, sheet_name=nome_aba, dtype=str)
         except (ValueError, FileNotFoundError):
             df_hist = pd.DataFrame()
 
-        # Remove duplicata
+        # 3. LIMPEZA CRÍTICA: Remove 'ATUAL' de tudo que já estava lá
+        if not df_hist.empty and 'Tipo_Linha' in df_hist.columns:
+            # Transforma tudo que era 'ATUAL' em vazio ou 'HISTORICO'
+            df_hist.loc[df_hist['Tipo_Linha'] == 'ATUAL', 'Tipo_Linha'] = ''
+
+        # 4. Remove duplicata do mês que estamos salvando agora (se já existir)
         if not df_hist.empty and 'Ano' in df_hist.columns and 'Mês' in df_hist.columns:
             df_hist = df_hist[
                 ~((df_hist['Ano'].astype(str) == ano_ref) & 
                   (df_hist['Mês'].astype(str) == mes_ref))
             ]
 
+        # 5. Concatena: Histórico Limpo + Linha Atual Nova
         df_final = pd.concat([df_hist, linha_atual], ignore_index=True)
 
         with pd.ExcelWriter(caminho, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
@@ -239,7 +243,7 @@ def gerar_resumo_por_item_consolidado(planilha, ano_atual, nome_aba_destino="Sav
         for col in cols_soma:
             real_col = next((c for c in df.columns if c.lower() == col.lower()), None)
             if real_col:
-                df[real_col] = df[real_col].apply(_limpar_numero_sheets)
+                df[real_col] = df[real_col].apply(_limpar_numero_local)
                 df.rename(columns={real_col: col}, inplace=True)
 
         # 4. Agrupamento

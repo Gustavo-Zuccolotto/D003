@@ -21,9 +21,10 @@ from src.Funções.manipulação_de_arquivos import (
     carregar_ref_compradores
 )
 
-from src.Funções.integração_sheets import (
-    autenticar_google_sheets, salvar_dados_sheets, salvar_indicadores_sheets, 
-    gerar_resumo_por_item_consolidado, atualizar_aba_completa
+from src.Funções.integração_local import (
+    salvar_dados_local, salvar_indicadores_local, 
+    gerar_resumo_por_item_consolidado, atualizar_aba_completa,
+    configurar_caminho_local  # <--- ADICIONE ESTA NOVA FUNÇÃO
 )
 
 from src.Funções.indicadores_economicos import (
@@ -59,9 +60,10 @@ carregar_estilos()
 
 # Conexão Local (planilha agora é o caminho do arquivo)
 try:
-    _, planilha = autenticar_google_sheets()
+    # Apenas pega o caminho do arquivo (string)
+    planilha = configurar_caminho_local()
 except Exception as e:
-    st.error(f"Erro na conexão com Arquivo Local: {e}")
+    st.error(f"Erro ao configurar arquivo local: {e}")
     st.stop()
 
 # --- 2. TELA PRINCIPAL DA APLICAÇÃO ---
@@ -84,25 +86,25 @@ if 'pagina_atual' not in st.session_state:
     st.session_state.pagina_atual = 'home'
 
 
-# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES (CORRIGIDA - SEM GLOBAIS) ---
+# --- FUNÇÃO DA TELA DE CONFIGURAÇÕES 
 def renderizar_configuracoes():
-    st.markdown("## ⚙️ Painel de Edição (Excel Local / SharePoint)")
+    st.markdown("##  Painel de Edição (Excel Local / SharePoint)")
     
     col_nav1, col_nav2 = st.columns([0.2, 0.8])
     with col_nav1:
-        if st.button("⬅️ Voltar", type="secondary"):
+        if st.button("⬅ Voltar", type="secondary"):
             st.session_state.pagina_atual = 'home'
             st.rerun()    
     
-    st.info(f"💡 Editando arquivo local: `{planilha}`")
+    st.info(f"Arquivo local: `{planilha}`")
 
     # --- DEFINIÇÃO DAS 5 ABAS (ADICIONADO MO TM) ---
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
-        "📅 Prazos & País", 
-        "📦 Cadastros & Custos", 
-        "🛒 Ref. Compras (Histórico)",
-        "📈 Inputs Anuais",
-        "🛠️ MO TM"
+        " Fornecedores e Compradores", 
+        " Cadastros & Custos", 
+        " Ref. Compras (Histórico)",
+        " Inputs Anuais",
+        " MO TM"
     ])
 
     # ---------------------------------------------------------------------
@@ -112,54 +114,52 @@ def renderizar_configuracoes():
         c_prazo, c_pais = st.columns(2)
         
         with c_prazo:
-            st.subheader("📅 Prazos Fornecedor")
+            st.subheader(" Prazos Fornecedor")
             try:
                 df_prazos = ler_aba_como_df(planilha, "Prazo_Medio_Fornecedor")
                 df_prazos_edit = st.data_editor(df_prazos, key="ed_prazo", num_rows="dynamic", use_container_width=True)
-                if st.button("💾 Salvar Prazos"):
+                if st.button(" Salvar Prazos"):
                     atualizar_aba_completa(planilha, "Prazo_Medio_Fornecedor", df_prazos_edit)
                     st.success("Prazos salvos!")
             except Exception as e:
                 st.warning("Aba 'Prazo_Medio_Fornecedor' não encontrada.")
 
         with c_pais:
-            st.subheader("🌍 País Fornecedor")
+            st.subheader(" País Fornecedor")
             try:
                 df_pais = ler_aba_como_df(planilha, "País_Fornecedor")
                 df_pais_edit = st.data_editor(df_pais, key="ed_pais", num_rows="dynamic", use_container_width=True)
-                if st.button("💾 Salvar Países"):
+                if st.button(" Salvar Países"):
                     atualizar_aba_completa(planilha, "País_Fornecedor", df_pais_edit)
                     st.success("Países salvos!")
             except Exception as e:
                 st.warning("Aba 'País_Fornecedor' não encontrada.")
         
         st.write("---")
-        st.subheader("👤 Compradores")
+        st.subheader(" Compradores")
         try:
             df_comp = carregar_ref_compradores(planilha)
             df_comp_edit = st.data_editor(df_comp, key="ed_comp", num_rows="dynamic", use_container_width=True)
-            if st.button("💾 Salvar Compradores"):
+            if st.button(" Salvar Compradores"):
                 atualizar_aba_completa(planilha, "Ref_Compradores", df_comp_edit)
                 st.success("Salvo!")
         except:
             st.error("Erro Ref_Compradores")
 
+    
     # ---------------------------------------------------------------------
     # ABA 2: CADASTROS & CUSTOS (ITEM)
     # ---------------------------------------------------------------------
     with tab2:
-        # --- 1. CABEÇALHO SUPERIOR COM ÍCONE ---
-        # Criamos as colunas aqui para o ícone ficar ao lado de "Ref. Itens"
+        # === 1. REF. ITENS (Cadastro Geral) ===
+        # Cabeçalho com ícone de ajuda
         c_titulo_ref, c_help_ref = st.columns([0.9, 0.1])
 
         with c_titulo_ref:
             st.subheader("Ref. Itens (Cadastro Geral)")
 
         with c_help_ref:
-            # O balãozinho de ajuda fica aqui
-            # DICA: O texto deve ficar encostado na margem esquerda dentro das aspas 
-            # para não virar "código".
-            msg_help = """**💡 Guia de Indexadores**
+            msg_help = """** Guia de Indexadores**
 
             🔹 Inox → LME - Níquel
             🔹 Latão → Cobre
@@ -170,35 +170,31 @@ def renderizar_configuracoes():
             
             st.markdown("## ℹ️", help=msg_help)
 
-        # --- TABELA 1: REF ITENS ---
+        # Tabela Ref_Itens
         try:
             df_ref = ler_aba_como_df(planilha, "Ref_Itens")
             df_ref_edit = st.data_editor(df_ref, key="ed_ref", num_rows="dynamic", use_container_width=True)
-            if st.button("💾 Salvar Ref. Itens"):
+            if st.button(" Salvar Ref. Itens"):
                 atualizar_aba_completa(planilha, "Ref_Itens", df_ref_edit)
                 st.success("Salvo!")
         except: pass
 
         st.divider()
         
-        # --- 2. CABEÇALHO DA SEGUNDA TABELA (SIMPLES) ---
-        # Aqui usamos apenas o subheader normal, sem colunas extras, para não duplicar
+        # === 2. INPUTS ITENS (Preços, Taxas, MO...) ===
         st.subheader("Inputs Itens (Preços, Taxas, MO, Frete)")
 
-        # --- TABELA 2: INPUTS ITENS ---
         try:
             df_input_it = ler_aba_como_df(planilha, "Inputs_Itens")
             
-            # Tratamento numérico para o editor
+            # Limpeza e conversão de números
             cols_percent = ['mo', 'pf', 'frete', 'mercado_perc']
             cols_valor = ['premio', 'taxa_internacao', 'numero_dias']
             
             for col in cols_percent + cols_valor:
                 if col in df_input_it.columns:
-                    # Remove R$ e %
                     df_input_it[col] = df_input_it[col].astype(str).str.replace('%', '').str.replace('R$', '')
                     
-                    # Lógica Híbrida Ponto/Vírgula
                     def converter_para_editor(x):
                         if ',' in x: return x.replace('.', '').replace(',', '.')
                         return x
@@ -206,7 +202,6 @@ def renderizar_configuracoes():
                     df_input_it[col] = df_input_it[col].apply(converter_para_editor)
                     df_input_it[col] = pd.to_numeric(df_input_it[col], errors='coerce').fillna(0.0)
                     
-                    # Se for percentual e estiver > 1, divide
                     if col in cols_percent:
                         if df_input_it[col].mean() > 1.0: df_input_it[col] = df_input_it[col] / 100
 
@@ -230,18 +225,49 @@ def renderizar_configuracoes():
                 column_config=column_config
             )
             
-            if st.button("💾 Salvar Inputs Itens"):
+            if st.button(" Salvar Inputs Itens"):
                 atualizar_aba_completa(planilha, "Inputs_Itens", df_input_it_edit)
                 st.success("Salvo com sucesso!")
-                
+
         except Exception as e:
-            st.error(f"Erro ao carregar editor de itens: {e}")
+            st.error(f"Erro ao carregar Inputs Itens: {e}")
+
+        st.divider()
+        
+        # === 3. TABELA DE CONVERSÃO (Unidades) ===
+        st.subheader(" Tabela de Conversão (Unidades)")
+        st.info("Cadastre aqui as unidades 'estranhas' (ex: RL, CX, PT) e o fator para a unidade básica.")
+        
+        try:
+            nome_aba_conversao = "Conversao" 
+            df_conv = ler_aba_como_df(planilha, nome_aba_conversao)
+            
+            col_cfg_conv = {
+                "Material": st.column_config.TextColumn("Material (Código)", required=True),
+                "Unidade de medida do pedido": st.column_config.TextColumn("Unidade (Ex: RL)", required=True),
+                "Conversão na unidade de medida básica": st.column_config.NumberColumn("Fator de Conversão", step=0.001, format="%.4f")
+            }
+
+            df_conv_edit = st.data_editor(
+                df_conv,
+                key="ed_conversao",
+                num_rows="dynamic",
+                use_container_width=True,
+                column_config=col_cfg_conv
+            )
+
+            if st.button(" Salvar Conversão"):
+                atualizar_aba_completa(planilha, nome_aba_conversao, df_conv_edit)
+                st.success(" Tabela de Conversão atualizada com sucesso!")
+
+        except Exception as e:
+            st.error(f"Erro ao carregar a aba 'Conversao': {e}")
 
     # ---------------------------------------------------------------------
     # ABA 3: COMPRAS (REF_COMPRAS)
     # ---------------------------------------------------------------------
     with tab3:
-        st.subheader("🛒 Referência de Compras (Ref_Compras)")
+        st.subheader("Referência de Compras (Ref_Compras)")
         st.info("Esta aba exibe a base 'Ref_Compras' atual, usada para calcular o saving.")
         
         nome_aba_compras = "Ref_Compras"
@@ -273,7 +299,7 @@ def renderizar_configuracoes():
             )
 
             # --- BOTÃO SALVAR ---
-            if st.button(f"💾 Salvar Ref_Compras"):
+            if st.button(f" Salvar Ref_Compras"):
                 atualizar_aba_completa(planilha, nome_aba_compras, df_compras_edit)
                 st.success("Base de Compras atualizada com sucesso!")
                 time.sleep(1)
@@ -319,7 +345,7 @@ def renderizar_configuracoes():
                 }
             )
 
-            if st.button("💾 Salvar Inputs Anuais"):
+            if st.button(" Salvar Inputs Anuais"):
                 df_salvar = df_editado.copy()
                 df_salvar['meta_anual'] = df_salvar['meta_anual'].apply(lambda x: f"{x*100:.2f}%".replace('.', ','))
                 
@@ -330,7 +356,7 @@ def renderizar_configuracoes():
                 df_salvar['orçamento'] = df_salvar['orçamento'].apply(formatar_moeda)
 
                 atualizar_aba_completa(planilha, "Inputs_Anuais", df_salvar)
-                st.success("✅ Inputs Anuais atualizados com sucesso!")
+                st.success(" Inputs Anuais atualizados com sucesso!")
 
         except Exception as e:
             st.error(f"Erro ao carregar Inputs Anuais: {e}")
@@ -339,7 +365,7 @@ def renderizar_configuracoes():
     # ABA 5: MO TM (MÃO DE OBRA TEMPO MÁQUINA)
     # ---------------------------------------------------------------------
     with tab5:
-        st.subheader("🛠️ Mão de Obra e Tempo Máquina (MO TM)")
+        st.subheader(" Mão de Obra e Tempo Máquina (MO TM)")
         try:
             df_mo_tm = ler_aba_como_df(planilha, "MO TM")
             
@@ -368,10 +394,10 @@ def renderizar_configuracoes():
                 }
             )
 
-            if st.button("💾 Salvar MO TM"):
+            if st.button(" Salvar MO TM"):
                 # Salva usando a função que já formata para o Excel
                 atualizar_aba_completa(planilha, "MO TM", df_mo_tm_edit)
-                st.success("✅ Tabela MO TM atualizada com sucesso!")
+                st.success(" Tabela MO TM atualizada com sucesso!")
 
         except Exception as e:
             st.error(f"Erro ao carregar MO TM: {e}")
@@ -402,7 +428,7 @@ else:
             
         with c_btn:
             # Botão Config compacto e estilizado
-            if criar_botao_padrao("Config", "⚙️", "btn_home_config"):
+            if criar_botao_padrao("Configurações", "", "btn_home_config"):
                 st.session_state.pagina_atual = 'config'
                 st.rerun()
 
@@ -411,11 +437,11 @@ else:
         col_data1, col_data2 = st.columns([0.5, 0.5])
         
         with col_data1:
-            mes_input_nome = st.selectbox("📆 Selecione o mês", list(MESES_MAP.keys()), index=datetime.now().month - 1)
+            mes_input_nome = st.selectbox("Selecione o mês", list(MESES_MAP.keys()), index=datetime.now().month - 1)
         
         with col_data2:
             raw_ano = st.number_input(
-                "🗓️ Informe o ano", 
+                "Informe o ano", 
                 min_value=2020, 
                 max_value=2100, 
                 value=int(datetime.now().year), 
@@ -423,9 +449,9 @@ else:
             )
             ano_input = int(raw_ano)
             
-        st.info("ℹ️ As tabelas de Conversão, Inputs Manuais e Referências serão carregadas automaticamente do Google Sheets.")
+        st.info("ℹ As tabelas de Conversão, Inputs Manuais e Referências serão carregadas automaticamente do Excel.")
         
-        main_file = st.file_uploader("📤 Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])  
+        main_file = st.file_uploader("Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])  
 
     if main_file: 
         try:
@@ -434,7 +460,7 @@ else:
             # --- INITIALIZE VARIABLES TO AVOID "VARIABLE NOT DEFINED" ERRORS ---
             df_prazos = pd.DataFrame() 
             
-            with st.spinner("Carregando dados do Google Sheets..."):
+            with st.spinner("Carregando dados do Excel..."):
                 mapa_conversao = carregar_planilha_conversao(planilha)
                 
                 # 1. Load All Auxiliary Tables
@@ -466,7 +492,7 @@ else:
                         df_prazos = pd.DataFrame()
                         
                 except Exception as e:
-                    st.warning(f"⚠️ Aviso: Não foi possível carregar a aba 'Prazo_Medio_Fornecedor'. Usando padrão 30 dias.")
+                    st.warning(f"Aviso: Não foi possível carregar a aba 'Prazo_Medio_Fornecedor'. Usando padrão 30 dias.")
                     df_prazos = pd.DataFrame()
 
                 # --- COLETA INDICADORES DO MÊS ATUAL ---
@@ -480,7 +506,7 @@ else:
                     st.warning(msg_aviso)
 
         except (ValueError, IOError) as e:
-            st.error(f"❌ Erro ao carregar dados: {e}")
+            st.error(f"Erro ao carregar dados: {e}")
             st.stop()
 
         # ==============================================================================
@@ -519,11 +545,11 @@ else:
 
         # Define Título e Ícone baseado na quantidade
         if qtd_pendentes > 0:
-            titulo_expander = f"⚠️ Classificar Itens Pendentes ({qtd_pendentes} itens sem indexador)"
-            icone_expander = "⚠️"
+            titulo_expander = f" Classificar Itens Pendentes ({qtd_pendentes} itens sem indexador)"
+            icone_expander = ""
         else:
-            titulo_expander = "✅ Classificar Itens (Cadastro Ok)"
-            icone_expander = "🔍"
+            titulo_expander = " Classificar Itens (Cadastro Ok)"
+            icone_expander = ""
 
         # --- AGORA SIM CRIA O EXPANDER ---
         with st.expander(titulo_expander, expanded=(qtd_pendentes > 0)):
@@ -572,7 +598,7 @@ else:
                 }
 
                 # --- 3. MENU FLUTUANTE UNIFICADO ---
-                with st.popover("➕ Gerenciar Opções (Adicionar / Remover)", use_container_width=True):
+                with st.popover(" Gerenciar Opções (Adicionar / Remover)", use_container_width=True):
                     st.caption("Adicione novos itens ou remova existentes das listas.")
                     
                     def render_campo_compacto(titulo, key_suffix, list_key):
@@ -583,7 +609,7 @@ else:
                         c_in, c_del = st.columns([0.5, 0.5])
                         with c_in:
                             val_add = st.text_input(f"Novo", key=f"add_{key_suffix}", label_visibility="collapsed", placeholder="Novo...")
-                            if st.button(f"➕ Add", key=f"btn_add_{key_suffix}"):
+                            if st.button(f" Add", key=f"btn_add_{key_suffix}"):
                                 if val_add and val_add not in st.session_state[f'novos_{list_key}']:
                                     st.session_state[f'novos_{list_key}'].append(val_add)
                                     if val_add in st.session_state[f'removidos_{list_key}']:
@@ -651,7 +677,7 @@ else:
                     "Comprador": st.column_config.SelectboxColumn("Comprador", options=final_opts['compradores']),
                 }
 
-                st.caption("📝 Se o item não aparecer no dropdown, cadastre no botão acima.")
+                st.caption(" Se o item não aparecer no dropdown, cadastre no botão acima.")
                 
                 df_edicao = st.data_editor(
                     df_orphans[cols_editor],
@@ -663,7 +689,7 @@ else:
                 )
 
                 # 6. SALVAR
-                if st.button("💾 Salvar Classificações", type="primary", use_container_width=True):
+                if st.button(" Salvar Classificações", type="primary", use_container_width=True):
                     # ... (Lógica de salvamento permanece a mesma) ...
                     # Vou abreviar aqui para não repetir o código enorme, 
                     # mantenha o bloco 'if st.button' do passo anterior que estava correto.
@@ -703,7 +729,7 @@ else:
                                     df_comp_final = df_comp_final.drop_duplicates(subset=['Material'], keep='last')
                                     atualizar_aba_completa(planilha, "Ref_Compradores", df_comp_final)
 
-                                st.success(f"✅ Cadastro realizado! {len(df_salvar)} itens atualizados.")
+                                st.success(f" Cadastro realizado! {len(df_salvar)} itens atualizados.")
                                 time.sleep(1.5)
                                 st.rerun()
                         except Exception as e:
@@ -713,14 +739,14 @@ else:
         centros_sel = st.multiselect("Selecione os centros para processamento:", centros, default=centros)
 
         st.write("") 
-        if criar_botao_padrao("Processar Tudo (Consolidado)", "▶️", "btn_processar_main"):
+        if criar_botao_padrao("Processar Tudo (Consolidado)", "▶", "btn_processar_main"):
             dados_filtrados = dados_principais[dados_principais['Centro'].isin(centros_sel)].copy()
             if dados_filtrados.empty:
                 st.warning("Nenhum dado encontrado para os centros selecionados.")
                 st.stop()
 
             try:
-                with st.spinner("Conectando ao Sheets e baixando inputs..."):
+                with st.spinner("Conectando ao Excel e baixando inputs..."):
                     # Recarrega inputs para garantir frescor
                     inputs_fixos, inputs_itens = carregar_inputs_manuais(planilha, ano_input)
                     st.session_state.inputs_fixos_guardados = inputs_fixos
@@ -729,8 +755,7 @@ else:
                     compras_ano_anterior = carregar_dados_compras_ano_anterior(planilha, ano_input - 1)
                     referencia_itens = carregar_referencia_itens(planilha)
                     
-                    # --- MUDANÇA CRÍTICA: LER HISTÓRICO DA NUVEM (SHEETS) ---
-                    # Não lê mais de arquivo Excel local. Baixa a aba inteira.
+                    # --- MUDANÇA CRÍTICA: LER HISTÓRICO Do EXCEL () ---
                     try:
                         df_hist_indicadores = ler_aba_como_df(planilha, "Indicadores_Economicos")
                     except:
@@ -792,7 +817,7 @@ else:
                         st.session_state.resultado = resultado_final
                     
                     end_time = time.time()
-                    st.toast(f"Cálculo concluído em {end_time - start_time:.2f} segundos!", icon="✅")
+                    st.toast(f"Cálculo concluído")
 
             except Exception as e:
                 st.error(f"Ocorreu um erro durante o processamento.")
@@ -816,7 +841,7 @@ else:
                 
                 qtd_filtrados = len(resultado_filtrado) - len(df_kpi_safe)
                 if qtd_filtrados > 0:
-                    st.caption(f"ℹ️ Os indicadores abaixo ignoram visualmente {qtd_filtrados} itens com saving extremo (fora de -100% a +100%) para não distorcer a média.")
+                    st.caption(f"ℹ Os indicadores abaixo ignoram visualmente {qtd_filtrados} itens com saving extremo (fora de -100% a +100%) para não distorcer a média.")
 
                 exibir_kpis(
                     total_valor=kpis_para_tela.get('valor_total_consolidado', 0),
@@ -867,7 +892,7 @@ else:
                 
                 # --- AQUI COMEÇA O SEU CÓDIGO DE DEBUG ORIGINAL ---
                 st.markdown("---")
-                st.header("🔬 Diagnóstico Forense do Item (Com Cálculo)")
+                st.header(" Diagnóstico Forense do Item (Com Cálculo)")
 
                 item_debug = st.text_input("Digite o código do item para investigar:", value="10009636000")
 
@@ -890,7 +915,7 @@ else:
                             raw_date = linha.get('data_preco_anterior')
                             dt_obj = None
                             if pd.notna(raw_date):
-                                st.success(f"📅 Data Compra: **{raw_date}**")
+                                st.success(f" Data Compra: **{raw_date}**")
                                 try:
                                     dt_obj = pd.to_datetime(raw_date, dayfirst=True)
                                 except: pass
@@ -936,7 +961,7 @@ else:
                                             try: val_base = float(s)
                                             except: val_base = 0.0
                                         
-                                        st.success(f"✅ Achei {dt_obj.month}/{dt_obj.year}!")
+                                        st.success(f" Achei {dt_obj.month}/{dt_obj.year}!")
                                         st.write(f"Valor Base ({idx_nome}):")
                                         st.code(f"{val_base:.4f}")
                                         found = True
@@ -1024,7 +1049,7 @@ else:
             
             with col_btn:
                 # Botão Único: Salvar Localmente
-                if criar_botao_padrao("Salvar Dados (Excel Local)", "💾", "save_local_btn"):
+                if criar_botao_padrao("Salvar Dados (Excel Local)", "", "save_local_btn"):
                     try:
                         with st.spinner("Salvando no servidor/SharePoint..."):
                             # 1. SALVAR DETALHADO
@@ -1032,7 +1057,7 @@ else:
                             df_envio_detalhado.replace([np.inf, -np.inf], np.nan, inplace=True)
                             df_envio_detalhado.fillna(0, inplace=True)
 
-                            sucesso_detalhe = salvar_dados_sheets(planilha, 'Saving_consolidado', df_envio_detalhado)
+                            sucesso_detalhe = salvar_dados_local(planilha, 'Saving_consolidado', df_envio_detalhado)
                             time.sleep(1) 
 
                             # 2. GERAR RESUMO POR ITEM
@@ -1050,21 +1075,21 @@ else:
                             # 3. SALVAR INDICADORES
                             sucesso_ind = False
                             if 'df_indicadores' in st.session_state and not st.session_state.df_indicadores.empty:
-                                sucesso_ind = salvar_indicadores_sheets(planilha, st.session_state.df_indicadores)
+                                sucesso_ind = salvar_indicadores_local(planilha, st.session_state.df_indicadores)
                             
                             # =======================================================
                             # 4. GATILHO DE DEZEMBRO (COM BACKUP AUTOMÁTICO) 🎄
                             # =======================================================
                             if mes_input_nome == "Dezembro":
                                 st.markdown("---")
-                                st.info("🎄 Dezembro detectado! Iniciando processo de Virada de Ano...")
+                                st.info("Dezembro detectado! Iniciando processo de Virada de Ano...")
                                 
                                 try:
                                     # A) Tenta fazer o BACKUP da Ref_Compras atual
                                     ano_backup = int(ano_input) - 1
                                     nome_aba_backup = f"Ref_Compras_{ano_backup}"
                                     
-                                    st.write(f"📂 Criando backup: `{nome_aba_backup}`...")
+                                    st.write(f" Criando backup: `{nome_aba_backup}`...")
                                     
                                     # Lógica manual de backup usando openpyxl para garantir cópia fiel
                                     wb_bkp = load_workbook(planilha)
@@ -1079,7 +1104,7 @@ else:
                                         ws_copy.title = nome_aba_backup
                                         
                                         wb_bkp.save(planilha)
-                                        st.success(f"✅ Backup `{nome_aba_backup}` criado com sucesso!")
+                                        st.success(f" Backup `{nome_aba_backup}` criado com sucesso!")
                                     else:
                                         st.warning("Aba 'Ref_Compras' original não encontrada para backup.")
 
@@ -1092,7 +1117,7 @@ else:
                                         if not df_ref_compras_atualizada.empty:
                                             # C) Sobrescreve a Ref_Compras oficial
                                             atualizar_aba_completa(planilha, "Ref_Compras", df_ref_compras_atualizada)
-                                            st.success(f"✅ `Ref_Compras` oficial atualizada para o novo ano!")
+                                            st.success(f" `Ref_Compras` oficial atualizada para o novo ano!")
                                             
                                 except Exception as e_dez:
                                     st.error(f"Erro no processo de Dezembro: {e_dez}")
@@ -1100,11 +1125,11 @@ else:
 
                             # MENSAGEM FINAL DE SUCESSO
                             if sucesso_detalhe and sucesso_item:
-                                st.success("✅ Processo concluído! Dados salvos no Excel.")
+                                st.success(" Processo concluído! Dados salvos no Excel.")
                                 if sucesso_ind:
                                     st.caption("Indicadores econômicos também foram salvos.")
                             else:
-                                st.warning("⚠️ Ocorreu um problema parcial no salvamento. Verifique o arquivo Excel.")
+                                st.warning(" Ocorreu um problema parcial no salvamento. Verifique o arquivo Excel.")
                                 
                     except Exception as e:
-                        st.error(f"❌ Erro fatal ao salvar: {e}")
+                        st.error(f" Erro fatal ao salvar: {e}")

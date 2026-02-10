@@ -19,7 +19,6 @@ def obter_primeiro_ultimo_dia(mes: int, ano: int):
     ultimo_dia = (primeiro_dia.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     return primeiro_dia.strftime("%d/%m/%Y"), ultimo_dia.strftime("%d/%m/%Y")
 
-# --- FUNÇÃO COM DEBUGS DETALHADOS E URL OFICIAL OLINDA ---
 def buscar_cotacao_media_api(mes: int, ano: int, moeda_simbolo: str) -> float | None:
     """
     Busca a cotação média de uma moeda para um mês/ano específico
@@ -51,23 +50,12 @@ def buscar_cotacao_media_api(mes: int, ano: int, moeda_simbolo: str) -> float | 
 
     url = f"{base_url}/{endpoint}?{params_url}"
 
-    # --- DEBUG DE OURO ---
-    print(f"\n[DEBUG] ---------------------------------------------------")
-    print(f"[DEBUG] Tentando buscar {moeda_simbolo}...")
-    print(f"[DEBUG] URL Gerada (Clique para testar): {url}")
-    print(f"[DEBUG] ---------------------------------------------------")
-
     try:
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
             'Accept': 'application/json;odata.metadata=minimal'
         }
         response = requests.get(url, headers=headers, timeout=30)
-        
-        # --- DEBUG DA RESPOSTA ---
-        if response.status_code != 200:
-            print(f"[DEBUG] ERRO NO SERVIDOR: Status Code {response.status_code}")
-            print(f"[DEBUG] Conteúdo da Resposta: {response.text[:500]}") # Mostra os primeiros 500 caracteres do erro
         
         response.raise_for_status()
         dados = response.json()
@@ -213,9 +201,6 @@ def buscar_ipc(mes: int, ano: int):
             lista_valores = dados_por_ano[ano_str]
             meses_para_acumular = lista_valores[:mes]
             
-            # --- DEBUG ESPIÃO NO TERMINAL ---
-            print(f"\n[DEBUG IPC] Calculando YTD China para {mes}/{ano}...")
-            print(f"[DEBUG IPC] Meses encontrados (Jan até Mês {mes}): {meses_para_acumular}")
             
             fator_acumulado = 1.0
             dados_validos = False
@@ -525,11 +510,11 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     # Organização Visual
     colunas_ordenadas = [
         "Ano", "Mês", "Data Consulta", "IGP-M", "IPC China", "Taxa Selic", "TBF Estimada", 
-        "Dólar", "Euro", "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", "Prata", "Alumínio", # <--- ADICIONADO AQUI
+        "Dólar", "Euro", "Cobre", "Zinco", "Chumbo", "Níquel", "Paládio", "Prata", "Alumínio", 
         "Mês Ref. Anterior", "Ano Ref. Anterior",
         "Variação LME - Cobre", "Variação LME - Zinco", "Variação LME - Níquel", "Variação LME - Chumbo",
         "Variação Dólar", "Variação Euro", "Variação Paládio", "Variação LME - Latão", 
-        "Variação LME - Prata", "Variação LME - Alumínio", # <--- ADICIONADO AQUI
+        "Variação LME - Prata", "Variação LME - Alumínio", 
         "SMM Zinco", "SMM Latão", "Variação LME - Cobre Prata", "Tipo_Linha"
     ]
 
@@ -546,9 +531,6 @@ def coletar_e_calcular_variacoes_indicadores(mes_input_nome: str, ano_input: int
     
     return df_final[cols_existentes]
 
-# --- Substitua em Funções/indicadores_economicos.py ---
-
-# --- Substitua em Funções/indicadores_economicos.py ---
 
 def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicadores: pd.DataFrame) -> pd.DataFrame:
     print(f"=== ATUALIZANDO HISTÓRICO (MODO TEXTO FORÇADO) ===")
@@ -616,7 +598,7 @@ def atualizar_historico_indicadores(df_historico: pd.DataFrame, df_novos_indicad
             # 2. Converte para string BR (vírgula)
             # %.4f garante 4 casas decimais. rstrip remove zeros excessivos.
             # Ex: 2.5 -> "2,5" | 0.005123 -> "0,0051"
-            # O replace('.', ',') final garante que vai virar texto pro Sheets
+            # O replace('.', ',') final garante que vai virar texto pro Excel
             texto_formatado = f"{val_float:.10f}".rstrip('0').rstrip('.').replace('.', ',')
             
             return texto_formatado

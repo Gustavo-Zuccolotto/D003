@@ -7,8 +7,7 @@ import datetime
 import os
 import numpy as np
 
-# --- FUNÇÃO CENTRAL DE LEITURA (CORRIGIDA) ---
-# --- SUBSTIRUIR APENAS ESTA FUNÇÃO EM manipulação_de_arquivos.py ---
+
 
 def ler_aba_como_df(caminho_planilha, nome_aba):
     """
@@ -85,7 +84,6 @@ def _formatar_planilha_pos_salvamento(caminho_arquivo: Path, abas_para_formatar:
     except Exception as e:
         print(f"Aviso: Não foi possível aplicar a formatação pós-salvamento. Erro: {e}")
 
-# @st.cache_data
 def carregar_dados(arquivo):
     if arquivo is None: return pd.DataFrame()
     try:
@@ -94,8 +92,7 @@ def carregar_dados(arquivo):
     except Exception as e:
         raise IOError(f"Erro ao ler o arquivo principal: {str(e)}")
 
-# @st.cache_data
-# @st.cache_data
+
 def carregar_planilha_conversao(planilha):
     """Lê a aba 'Conversao'."""
     COL_MATERIAL_RAW = "Material"
@@ -232,8 +229,7 @@ def carregar_dados_compras_ano_anterior(planilha, ano_anterior):
         print(f"---> [ERRO FATAL] Falha em carregar_dados_compras_ano_anterior: {e}")
         return pd.DataFrame()
 
-# @st.cache_data
-# @st.cache_data
+
 def carregar_inputs_manuais(planilha, ano):
     """
     Lê a aba 'Inputs_Itens'.
@@ -282,7 +278,6 @@ def carregar_inputs_manuais(planilha, ano):
     except Exception as e:
         raise IOError(f"Erro ao ler Inputs Manuais: {str(e)}")
 
-# @st.cache_data
 def carregar_referencia_itens(planilha):
     """Lê a aba 'Ref_Itens'."""
     try:
@@ -486,7 +481,6 @@ def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
     print(f"Base gerada: {len(df_final)} itens.")
     return df_final
 
-# @st.cache_data
 def carregar_ref_compradores(planilha):
     """Lê a aba 'Ref_Compradores'."""
     try:
@@ -506,8 +500,7 @@ def carregar_ref_compradores(planilha):
     except Exception:
         return pd.DataFrame(columns=["Material", "Categoria", "Comprador"])
 
-# @st.cache_data
-# @st.cache_data
+
 def carregar_mo_tm(planilha):
     """
     Lê a aba 'MO TM'.
