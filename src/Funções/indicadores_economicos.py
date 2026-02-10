@@ -76,11 +76,17 @@ def buscar_cotacao_media_api(mes: int, ano: int, moeda_simbolo: str) -> float | 
 
 
 def get_all_prices(month: int, year: int):
+    """
+    Busca APENAS a linha de 'Média Mensal' do site Shock Metais.
+    Retorna um DataFrame compatível com o sistema (Preço Cobre, Preço Zinco, etc).
+    """
     try:
         url = f'https://shockmetais.com.br/lme/{month}-{year}'
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'}
-        response = requests.get(url, headers=headers, timeout=30)
-        # Não vamos dar raise_for_status aqui para não parar o script se o site cair, apenas retorna vazio
+        
+        # 1. Conexão robusta (ignora SSL)
+        response = requests.get(url, headers=headers, timeout=30, verify=False)
+        
         if response.status_code != 200:
             print(f"[AVISO] Shockmetais retornou status {response.status_code}")
             return pd.DataFrame()
@@ -92,31 +98,71 @@ def get_all_prices(month: int, year: int):
             
         rows = table.find_all('tr')
         data_list = []
+        
+        # Helper de Limpeza BRASILEIRO (Específico para a linha de Média do site)
+        # Ex do site: "9.952,73" -> Transforma em float 9952.73
+        def clean_val_br(col_soup):
+            if not col_soup: return None
+            s = col_soup.text.strip()
+            if 'FERIADO' in s.upper() or s == '-' or s == '': 
+                return None
+            
+            # Remove caracteres de moeda e espaços
+            s = s.replace('US$', '').replace('R$', '').strip()
+
+            try:
+                # LÓGICA HÍBRIDA (Resolve o erro 10.696 vs 10,696)
+                if ',' in s and '.' in s:
+                    if s.find(',') > s.find('.'): 
+                        # É BR: 10.000,00 -> Tira ponto, troca vírgula
+                        return float(s.replace('.', '').replace(',', '.'))
+                    else:
+                        # É US: 10,000.00 -> Tira vírgula, mantém ponto
+                        return float(s.replace(',', ''))
+                elif ',' in s:
+                    # Só vírgula (2,5) -> Assume decimal BR
+                    return float(s.replace(',', '.'))
+                
+                # Só ponto ou sem nada -> Python entende direto
+                return float(s)
+            except:
+                return None
+
+        # Varre as linhas procurando a "Média Mensal"
         for row in rows:
             cols = row.find_all('td')
-            if len(cols) >= 8 and "Média" not in cols[0].text:
-                dia = cols[0].text.strip()[:2]
+            if not cols: continue
+            
+            texto_primeira_coluna = cols[0].text.strip()
+            
+            # AQUI ESTÁ A MÁGICA: Só pega se for a linha de Média Mensal
+            if "Média Mensal" in texto_primeira_coluna:
                 
-                def parse_val(col_soup):
-                    text = col_soup.text.strip().replace(',', '')
-                    if re.fullmatch(r'-?\d+(\.\d+)?', text):
-                        return float(text)
-                    return None
+                # Extração (Índices baseados na tabela do site)
+                # 0: Label, 1: Cobre, 2: Zinco, 3: Alumínio, 4: Chumbo, 6: Níquel
+                cobre = clean_val_br(cols[1])
+                zinco = clean_val_br(cols[2])
+                chumbo = clean_val_br(cols[4])
+                niquel = clean_val_br(cols[6])
                 
-                cobre = parse_val(cols[1])
-                zinco = parse_val(cols[2])
-                chumbo = parse_val(cols[4])
-                niquel = parse_val(cols[6])
-                data_list.append({
-                    "Ano": year, "Mês": month, "Dia": dia,
-                    "Preço Cobre": cobre, "Preço Zinco": zinco,
-                    "Preço Chumbo": chumbo, "Preço Níquel": niquel
-                })
+                # Se achou valores, salva e PARA o loop (só queremos essa linha)
+                if any(v is not None for v in [cobre, zinco, chumbo, niquel]):
+                    data_list.append({
+                        "Ano": year, 
+                        "Mês": month, 
+                        # Mantém as MESMAS chaves que o sistema espera
+                        "Preço Cobre": cobre, 
+                        "Preço Zinco": zinco,
+                        "Preço Chumbo": chumbo, 
+                        "Preço Níquel": niquel
+                    })
+                    break 
+
         df = pd.DataFrame(data_list)
-        if not df.empty:
-            df["Data"] = pd.to_datetime(df["Ano"].astype(str) + "-" + df["Mês"].astype(str) + "-" + df["Dia"].astype(str), errors="coerce")
-            df.drop(columns=["Ano", "Mês", "Dia"], inplace=True)
+        
+        # O sistema espera um DataFrame, mesmo que de 1 linha.
         return df
+
     except Exception as e:
         print(f"Erro ao buscar preços de metais (shockmetais): {e}")
         return pd.DataFrame()

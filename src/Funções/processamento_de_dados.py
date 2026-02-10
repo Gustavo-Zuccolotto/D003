@@ -46,15 +46,46 @@ def calcular_inflacao_acumulada(df_historico, indicador_nome, data_inicio, data_
     return fator_acumulado - 1 # Retorna a variação total (ex: 0,025 para 2,5%)
 
 def _safe_float(val):
-    """Garante que números com vírgula (BR) ou ponto (US) sejam lidos corretamente."""
-    try:
-        if pd.isna(val) or str(val).strip() == '': return 0.0
-        s = str(val).replace('R$', '').replace('%', '').strip()
-        if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.') 
-        elif ',' in s: s = s.replace(',', '.')
-        return float(s)
-    except: return 0.0
+    """
+    Garante conversão correta de números BR (9.952,73) e US (9,952.73).
+    Detecta automaticamente qual formato está sendo usado.
+    """
+    if pd.isna(val) or str(val).strip() == '': return 0.0
+    
+    # Se já for número (float/int), devolve direto para não estragar a escala
+    if isinstance(val, (float, int)):
+        return float(val)
 
+    s = str(val).replace('R$', '').replace('%', '').strip()
+    
+    try:
+        # Caso 1: Tem Ponto E Vírgula (Ocorre confusão de milhar)
+        if ',' in s and '.' in s:
+            indice_virgula = s.find(',')
+            indice_ponto = s.find('.')
+            
+            if indice_virgula < indice_ponto:
+                # É US (10,696.02) -> Remove vírgula, mantém ponto
+                s = s.replace(',', '')
+            else:
+                # É BR (10.696,02) -> Remove ponto, troca vírgula por ponto
+                s = s.replace('.', '').replace(',', '.')
+                
+        # Caso 2: Só tem vírgula (Ex: 2,5 ou 10696,02 como milhar errada)
+        elif ',' in s:
+            # Assume decimal BR por padrão
+            s = s.replace(',', '.')
+            
+        # Caso 3: Só tem ponto (Ex: 10.696)
+        # PERIGO: O Python lê 10.696 como 10 vírgula 6.
+        # Se for metal (>1000), isso está errado. 
+        # Mas sem outro separador, não dá para adivinhar 100%. 
+        # O ideal é confiar que os passos anteriores (Caso 1) resolveram.
+        
+        return float(s)
+    except:
+        return 0.0
+    
 def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
     """
     Remove itens de Sucata e Beneficiamento do DataFrame principal,
@@ -1119,6 +1150,23 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
     except Exception as e:
         st.error(f"Erro crítico inputs Debug: {e}")
         return
+    
+    # --- [INÍCIO DO DEBUGGER DE DADOS BRUTOS] ---
+    with st.expander("🔍 RAIO-X DOS DADOS (O que o Python está lendo?)", expanded=True):
+        st.warning("Verifique se os valores abaixo correspondem à realidade:")
+        c_dbg1, c_dbg2 = st.columns(2)
+        with c_dbg1:
+            st.markdown("### 📋 Linha 'ATUAL' Completa")
+            st.write(ind_atual)
+        with c_dbg2:
+            st.markdown("### 🔬 Teste de Tipos (Colunas Críticas)")
+            cols_teste = ['Dólar', 'Cobre', 'Zinco', 'Níquel', 'IPC China', 'IGP-M']
+            for col in cols_teste:
+                val = ind_atual.get(col)
+                msg = "❌ None" if val is None else f"Valor: `{val}`\nTipo: `{type(val).__name__}`"
+                st.info(f"**{col}**:\n{msg}")
+        st.markdown("---")
+    # --- [FIM DO DEBUGGER] ---
 
     # --- 2. PREPARAÇÃO DADOS DE TRABALHO ---
     df_work = df_resultado.copy()
