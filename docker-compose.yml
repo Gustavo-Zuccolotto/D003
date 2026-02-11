@@ -11,7 +11,7 @@ services:
       # 1. Usamos aspas " " (obrigatório pois tem espaços no nome)
       # 2. Apontamos apenas até a pasta "D002 - Documents" (Onde o Excel está guardado)
       # 3. O Python vai somar "/app/dados_sharepoint" + "Base de Dados - Saving.xlsx" e achará o arquivo.
-      - "C:/Users/terc.relatorio.neo/Docol Metais Sanitários Ltda/D002 - Documents:/app/dados_sharepoint"
+      - C:/Users/terc.relatorio.neo/Docol Metais Sanitários Ltda/D002 - Documents:/app/dados_sharepoint
     
     environment:
       - PASTA_DADOS=/app/dados_sharepoint
