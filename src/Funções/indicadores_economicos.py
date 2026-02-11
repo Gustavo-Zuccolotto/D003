@@ -357,8 +357,7 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
 
     with ThreadPoolExecutor(max_workers=7) as executor:
         futuros = {
-            "dolar": executor.submit(buscar_cotacao_media_api, mes_num, ano_input, "USD"),
-            "euro": executor.submit(buscar_cotacao_media_api, mes_num, ano_input, "EUR"),
+            
             "metais": executor.submit(get_all_prices, mes_num, ano_input),
             "igpm": executor.submit(buscar_igp_m, mes_num, ano_input),
             "ipc": executor.submit(buscar_ipc, mes_num, ano_input),
@@ -387,9 +386,8 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
     res_aluminio = resultados.get("aluminio")
     preco_aluminio = res_aluminio[0] if res_aluminio else None
 
-    dolar_medio = resultados.get("dolar")
-    euro_medio = resultados.get("euro")
-
+    dolar_medio = buscar_cotacao_media_api(mes_num, ano_input, "USD")
+    euro_medio = buscar_cotacao_media_api(mes_num, ano_input, "EUR")
    
     # --- TRAVA DE SEGURANÇA: GARANTE QUE DÓLAR < EURO ---
     if dolar_medio and euro_medio and dolar_medio > euro_medio:
