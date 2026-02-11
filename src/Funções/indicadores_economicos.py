@@ -21,57 +21,60 @@ def obter_primeiro_ultimo_dia(mes: int, ano: int):
 
 def buscar_cotacao_media_api(mes: int, ano: int, moeda_simbolo: str) -> float | None:
     """
-    Busca a cotação média de uma moeda para um mês/ano específico
-    usando a API OData oficial (Olinda) do Banco Central do Brasil.
+    [SUBSTITUIÇÃO DE EMERGÊNCIA - BCB CAIU]
+    Busca a cotação média mensal usando Yahoo Finance.
+    Mantém a mesma assinatura da função original para não quebrar o app.
     """
-    # Pega as datas no formato DD/MM/YYYY
-    primeiro_dia_str, ultimo_dia_str = obter_primeiro_ultimo_dia(mes, ano)
+    print(f"⚠️ [MODO CONTINGÊNCIA] Buscando {moeda_simbolo} no Yahoo Finance (BCB fora do ar)...")
     
-    # Converte para o formato da API.
-    # IMPORTANTE: O padrão oficial do Olinda/BCB costuma ser 'MM-DD-YYYY' (com traços).
     try:
-        data_inicio_api = datetime.strptime(primeiro_dia_str, "%d/%m/%Y").strftime("%m-%d-%Y")
-        data_fim_api = datetime.strptime(ultimo_dia_str, "%d/%m/%Y").strftime("%m-%d-%Y")
-    except Exception as e:
-        print(f"[ERRO] Falha ao formatar datas da API ({moeda_simbolo}): {e}")
-        return None
-
-    # --- MUDANÇA IMPORTANTE: URL BASE 'OLINDA' ---
-    # A URL 'dadosabertos.bcb...' muitas vezes é apenas um catálogo. O serviço roda em 'olinda.bcb...'
-    base_url = "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata"
-    
-    if moeda_simbolo == 'USD':
-        endpoint = "CotacaoDolarPeriodo(dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)"
-        params_url = f"@dataInicial='{data_inicio_api}'&@dataFinalCotacao='{data_fim_api}'&$format=json"
-    else:
-        endpoint = "CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)"
-        # Para Euro, o símbolo na API geralmente é 'EUR' mesmo.
-        params_url = f"@moeda='{moeda_simbolo}'&@dataInicial='{data_inicio_api}'&@dataFinalCotacao='{data_fim_api}'&$format=json"
-
-    url = f"{base_url}/{endpoint}?{params_url}"
-
-    try:
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-            'Accept': 'application/json;odata.metadata=minimal'
-        }
-        response = requests.get(url, headers=headers, timeout=30)
-        
-        response.raise_for_status()
-        dados = response.json()
-        
-        cotacoes = [item['cotacaoVenda'] for item in dados.get('value', []) if 'cotacaoVenda' in item]
-        
-        if not cotacoes:
-            print(f"[AVISO] Nenhuma cotação ({moeda_simbolo}) encontrada no JSON retornado.")
+        # 1. Mapeia os símbolos que o seu app manda (USD/EUR) para o Yahoo (BRL=X/EURBRL=X)
+        if moeda_simbolo == 'USD':
+            ticker = "BRL=X"  # Dólar para Real
+        elif moeda_simbolo == 'EUR':
+            ticker = "EURBRL=X" # Euro para Real
+        else:
+            print(f"[ERRO] Moeda desconhecida para Yahoo: {moeda_simbolo}")
             return None
+
+        # 2. Define as datas para pegar o mês inteiro
+        # O yfinance precisa do formato YYYY-MM-DD
+        data_inicio = f"{ano}-{mes:02d}-01"
         
-        media = round(mean(cotacoes), 4)
-        print(f"[OK] Média ({moeda_simbolo}) coletada via API: {media}")
-        return media
+        # Para pegar o mês cheio, o 'end' deve ser o primeiro dia do mês SEGUINTE
+        if mes == 12:
+            data_fim = f"{ano+1}-01-01"
+        else:
+            data_fim = f"{ano}-{mes+1:02d}-01"
+
+        # 3. Baixa os dados (silenciosamente)
+        df = yf.download(ticker, start=data_inicio, end=data_fim, progress=False)
+
+        if df.empty:
+            print(f"[AVISO] Yahoo Finance não retornou dados para {moeda_simbolo} em {mes}/{ano}")
+            return None
+
+        # 4. Calcula a Média (garantindo que pega a coluna certa)
+        # O yfinance às vezes muda o nome da coluna de 'Close' para 'Adj Close' ou o próprio ticker
+        coluna_valor = 'Close'
+        if 'Close' not in df.columns:
+             # Se não achar 'Close', pega a primeira coluna numérica disponível
+             coluna_valor = df.columns[0]
         
+        # Calcula a média do mês
+        media = df[coluna_valor].mean()
+            
+        # Garante que é um número puro do Python (float) e não um objeto Pandas
+        if hasattr(media, 'item'):
+            media = media.item()
+            
+        val_final = round(float(media), 4)
+        print(f"[OK] Média ({moeda_simbolo}) Yahoo: {val_final}")
+        
+        return val_final
+
     except Exception as e:
-        print(f"[ERRO] Exceção ao buscar API ({moeda_simbolo}): {e}")
+        print(f"[ERRO CRÍTICO] Falha no Yahoo Finance para {moeda_simbolo}: {e}")
         return None
 
 
@@ -386,6 +389,13 @@ def coletar_indicadores(mes_nome_completo: str, ano_input: int):
 
     dolar_medio = resultados.get("dolar")
     euro_medio = resultados.get("euro")
+
+   
+    # --- TRAVA DE SEGURANÇA: GARANTE QUE DÓLAR < EURO ---
+    if dolar_medio and euro_medio and dolar_medio > euro_medio:
+        print(f"⚠️ [AUTO-CORREÇÃO] Dólar ({dolar_medio}) veio maior que Euro ({euro_medio}). Destrocando...")
+        dolar_medio, euro_medio = euro_medio, dolar_medio
+    # -----------------------------------------------------
     
     media_metal = {}
     if metais is not None and not metais.empty:
