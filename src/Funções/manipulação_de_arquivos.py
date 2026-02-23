@@ -209,7 +209,7 @@ def carregar_dados_compras_ano_anterior(planilha, ano_anterior):
                 # --- CORREÇÃO AQUI: dayfirst=False ---
                 # Se o Excel manda "11/01/2024" querendo dizer Novembro, então é formato US (Mês Primeiro).
                 # dayfirst=False força o Python a ler como Mês/Dia/Ano.
-                dados_compras[col_data] = pd.to_datetime(dados_compras[col_data], dayfirst=False, errors='coerce')
+                dados_compras[col_data] = pd.to_datetime(dados_compras[col_data], dayfirst=True, errors='coerce')
                 
                 dados_compras = dados_compras.rename(columns={col_data: 'data_preco_anterior'})
 
@@ -232,10 +232,10 @@ def carregar_dados_compras_ano_anterior(planilha, ano_anterior):
 
 def carregar_inputs_manuais(planilha, ano):
     """
-    Lê a aba 'Inputs_Itens'.
-    CORREÇÃO: Lógica flexível para pontos e vírgulas (Resolve o erro 6500%).
+    Lê a aba 'Inputs_Itens' e AGORA TAMBÉM a aba 'Inputs_Anuais'.
     """
     try:
+        # 1. Carrega Inputs dos Itens (Lógica Original Mantida)
         inputs_itens = ler_aba_como_df(planilha, "Inputs_Itens")
         inputs_itens.columns = inputs_itens.columns.astype(str).str.strip()
         
@@ -246,34 +246,48 @@ def carregar_inputs_manuais(planilha, ano):
         cols_meses = [c for c in inputs_itens.columns if c.lower() in ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']]
         cols_numericas = ['mercado_perc', 'numero_dias'] + cols_novas + cols_meses
         
-        # --- FUNÇÃO DE LIMPEZA INTELIGENTE ---
         def limpar_numero(valor):
             if pd.isna(valor) or str(valor).strip() == '': return 0.0
-            
             s = str(valor).strip().replace('%', '').replace('R$', '')
-            
-            # Se tem vírgula, é formato BR (ex: "0,065" ou "1.000,00")
             if ',' in s:
                 s = s.replace('.', '') # Tira ponto de milhar
                 s = s.replace(',', '.') # Troca vírgula decimal por ponto
-            
-            # Se NÃO tem vírgula, assume que já é número ou formato US (ex: "0.065")
-            # Nesse caso, NÃO tiramos o ponto, pois ele é o decimal!
-            
             try:
                 return float(s)
             except:
                 return 0.0
-        # -------------------------------------
 
         for col in cols_numericas:
             if col in inputs_itens.columns:
                 inputs_itens[col] = inputs_itens[col].apply(limpar_numero)
 
-        inputs_fixos_dummy = pd.DataFrame() 
-        print(f"[DEBUG] Inputs carregados. Colunas novas: {[c for c in cols_novas if c in inputs_itens.columns]}")
+        # -----------------------------------------------------------
+        # 2. MUDANÇA AQUI: Carrega 'Inputs_Anuais' para pegar o PIS/COFINS
+        # -----------------------------------------------------------
+        inputs_fixos = pd.DataFrame()
+        try:
+            df_anuais = ler_aba_como_df(planilha, "Inputs_Anuais")
+            if not df_anuais.empty and 'ano' in df_anuais.columns:
+                # Converte o ano para garantir o filtro
+                df_anuais['ano'] = pd.to_numeric(df_anuais['ano'], errors='coerce').fillna(0).astype(int)
+                
+                # Filtra apenas o ano selecionado
+                inputs_fixos = df_anuais[df_anuais['ano'] == int(ano)].copy()
+                
+                # Limpa a coluna de conversão se ela existir
+                if 'Conversao_pis_cofins' in inputs_fixos.columns:
+                    inputs_fixos['Conversao_pis_cofins'] = inputs_fixos['Conversao_pis_cofins'].apply(limpar_numero)
+            
+            print(f"[DEBUG] Inputs Anuais carregados para o ano {ano}. Linhas: {len(inputs_fixos)}")
+
+        except Exception as e:
+            print(f"Erro ao ler Inputs_Anuais dentro da função: {e}")
+            # Se der erro, segue com dataframe vazio para não quebrar
+            inputs_fixos = pd.DataFrame() 
+
+        # -----------------------------------------------------------
         
-        return inputs_fixos_dummy, inputs_itens
+        return inputs_fixos, inputs_itens
 
     except Exception as e:
         raise IOError(f"Erro ao ler Inputs Manuais: {str(e)}")
@@ -392,42 +406,74 @@ def atualizar_historico_global(df_novo_mes: pd.DataFrame, modo: str):
     return df_final
 
 def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
-    """Gera Ref_Compras com lógica estatística."""
-    print("--- Gerando Base de Compras (Lógica Estatística 12m + Fallback 24m) ---")
+    """
+    Gera Ref_Compras com lógica estatística (Média Saneada / Desvio Padrão).
+    MUDANÇA: Agora utiliza a coluna 'preco_sem_imposto' como base do cálculo,
+    refletindo os ajustes de PIS/COFINS e Despesas de Importação.
+    """
+    print("--- Gerando Base de Compras (Base: Preço Sem Imposto) ---")
     
     if df_historico_completo.empty: return pd.DataFrame()
 
     df_calc = df_historico_completo.copy()
-    # CORREÇÃO: Assegura string
+    # Normaliza colunas para minúsculo e sem espaços
     df_calc.columns = df_calc.columns.astype(str).str.strip().str.lower()
-    if 'material' in df_calc.columns: df_calc = df_calc.rename(columns={'material': 'codigo'})
+    
+    if 'material' in df_calc.columns: 
+        df_calc = df_calc.rename(columns={'material': 'codigo'})
     
     if 'data' not in df_calc.columns or 'codigo' not in df_calc.columns:
         return pd.DataFrame()
 
     df_calc['data'] = pd.to_datetime(df_calc['data'], errors='coerce')
     
+    # Função auxiliar de limpeza numérica
     def limpar_valor(v):
-        try: return float(str(v).replace('R$', '').replace('.', '').replace(',', '.'))
+        try: 
+            s = str(v).replace('R$', '').replace(' ', '').strip()
+            if ',' in s and '.' in s: s = s.replace('.', '').replace(',', '.') # 1.000,00 -> 1000.00
+            elif ',' in s: s = s.replace(',', '.') # 2,5 -> 2.5
+            return float(s)
         except: return 0.0
         
-    if 'valor_liquido_total' in df_calc.columns:
-        df_calc['valor_liquido_total'] = df_calc['valor_liquido_total'].apply(limpar_valor)
-    if 'quantidade' in df_calc.columns:
-        df_calc['quantidade'] = df_calc['quantidade'].apply(limpar_valor)
+    # Garante que as colunas numéricas existam e sejam float
+    for col in ['valor_liquido_total', 'quantidade', 'preco_sem_imposto']:
+        if col in df_calc.columns:
+            df_calc[col] = df_calc[col].apply(limpar_valor)
+        else:
+            df_calc[col] = 0.0
+
+    # ==========================================================================
+    # MUDANÇA PRINCIPAL: DEFINIÇÃO DO PREÇO UNITÁRIO BASE
+    # ==========================================================================
+    # Tenta usar 'preco_sem_imposto' primeiro.
+    # Se for 0 ou nulo (dados legados), usa o cálculo tradicional (Liq / Qtd).
     
-    df_calc['preco_unit'] = np.where(df_calc['quantidade'] > 0, df_calc['valor_liquido_total'] / df_calc['quantidade'], 0)
+    df_calc['preco_unit'] = df_calc['preco_sem_imposto']
+    
+    # Fallback: Onde não tem preco_sem_imposto, calcula na hora
+    mask_sem_preco = (df_calc['preco_unit'] <= 0) | (df_calc['preco_unit'].isna())
+    
+    df_calc.loc[mask_sem_preco, 'preco_unit'] = np.where(
+        df_calc.loc[mask_sem_preco, 'quantidade'] > 0,
+        df_calc.loc[mask_sem_preco, 'valor_liquido_total'] / df_calc.loc[mask_sem_preco, 'quantidade'],
+        0
+    )
+    # ==========================================================================
+
+    # Filtra apenas preços válidos para a estatística
     df_calc = df_calc[df_calc['preco_unit'] > 0].copy()
 
     hoje = datetime.datetime.now()
     data_12m = hoje - pd.DateOffset(months=12)
     data_24m = hoje - pd.DateOffset(months=24)
 
+    # Filtro inicial de 24 meses para otimizar
     df_24m = df_calc[df_calc['data'] >= data_24m].copy()
     resultados = []
     
     grupos = df_24m.groupby('codigo')
-    print(f"Processando {len(grupos)} itens...")
+    print(f"Processando estatística para {len(grupos)} itens...")
 
     for codigo, grupo in grupos:
         try:
@@ -435,6 +481,7 @@ def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
             preco_selecionado = None
             data_selecionada = None
             
+            # Tenta pegar dados dos últimos 12 meses
             grupo_12m = grupo[grupo['data'] >= data_12m].sort_values('data', ascending=False)
             
             if not grupo_12m.empty:
@@ -442,14 +489,20 @@ def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
                     preco_selecionado = grupo_12m['preco_unit'].iloc[0]
                     data_selecionada = grupo_12m['data'].iloc[0]
                 else:
+                    # Lógica Estatística: Média e Desvio Padrão
                     media = grupo_12m['preco_unit'].mean()
                     desvio = grupo_12m['preco_unit'].std(ddof=0)
+                    
                     if desvio == 0:
+                        # Se não tem variação, pega o mais recente
                         preco_selecionado = grupo_12m['preco_unit'].iloc[0]
                         data_selecionada = grupo_12m['data'].iloc[0]
                     else:
+                        # Filtra Outliers (Média +/- 2 Desvios)
                         limite_sup = media + (2 * desvio)
                         limite_inf = media - (2 * desvio)
+                        
+                        # Procura o preço mais recente DENTRO do intervalo aceitável
                         for idx, row in grupo_12m.iterrows():
                             preco = row['preco_unit']
                             if limite_inf <= preco <= limite_sup:
@@ -457,6 +510,7 @@ def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
                                 data_selecionada = row['data']
                                 break
             
+            # Fallback: Se não achou nada válido em 12m (ou tudo era outlier), pega o último de 24m
             if preco_selecionado is None:
                 grupo_24m_ord = grupo.sort_values('data', ascending=False)
                 if not grupo_24m_ord.empty:
@@ -467,18 +521,19 @@ def gerar_base_compras_novo_ano(df_historico_completo: pd.DataFrame):
                 resultados.append({
                     'Código': codigo,
                     'Descrição': descricao,
-                    'Preço Médio': preco_selecionado,
+                    'Preço Médio': preco_selecionado, # Aqui vai o preço ajustado (Sem Imposto)
                     'Data': data_selecionada.strftime('%d/%m/%Y')
                 })
         except: continue
 
     df_final = pd.DataFrame(resultados)
+    
     if not df_final.empty:
         df_final['Preço Médio'] = df_final['Preço Médio'].round(4)
         df_final = df_final[['Código', 'Descrição', 'Preço Médio', 'Data']]
         df_final.sort_values(by='Código', inplace=True)
 
-    print(f"Base gerada: {len(df_final)} itens.")
+    print(f"Base gerada: {len(df_final)} itens com preço ajustado.")
     return df_final
 
 def carregar_ref_compradores(planilha):

@@ -86,10 +86,11 @@ def _safe_float(val):
     except:
         return 0.0
     
-def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
+# MUDEI O NOME DA FUNÇÃO AQUI 👇
+def excluir_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
     """
-    Remove itens de Sucata e Beneficiamento do DataFrame principal,
-    com base na lógica do utils.py.
+    Remove APENAS itens de Beneficiamento.
+    (Lógica de Sucata foi removida para permitir que apareçam no relatório).
     """
     if df_original.empty:
         return df_original
@@ -99,18 +100,14 @@ def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
     # Normaliza o Material ANTES de qualquer filtro
     df_filtrado['Material'] = df_filtrado['Material'].astype(str).str.strip().str.replace(r'\D+', '', regex=True).str.lstrip('0')
 
-    # Verifica se a coluna CFOP existe antes de tentar converter
+    # Verifica se a coluna CFOP existe
     if 'CFOP' in df_filtrado.columns:
         df_filtrado['CFOP'] = df_filtrado['CFOP'].astype(str)
     else:
         st.error("Erro fatal: Coluna 'CFOP' não encontrada no arquivo 'Completo'.")
         st.stop()
-        
-    # --- Lógica de Exclusão de Sucata (baseada no utils.py) ---
-    material_sucata_prefixos = ('10028330000', '10032677000', '10002709000', '10001099000', '10001103000')
-    mask_sucata = df_filtrado['Material'].isin(material_sucata_prefixos)
     
-    # --- Lógica de Exclusão de Beneficiamento (baseada no utils.py) ---
+    # --- Lógica de Exclusão de Beneficiamento (MANTIDA) ---
     if 'Cliente/Fornec' in df_filtrado.columns:
         cliente_fornec_numeric = pd.to_numeric(df_filtrado['Cliente/Fornec'], errors='coerce')
         fornecedores_benef = [1048374, 1028618]
@@ -120,7 +117,7 @@ def excluir_sucata_e_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
         st.stop()
     
     # --- Aplica a exclusão ---
-    mask_excluir = mask_sucata | mask_benef
+    mask_excluir = mask_benef # <--- AGORA SÓ EXCLUI BENEFICIAMENTO
     df_final = df_filtrado[~mask_excluir].copy()
     
     return df_final
@@ -196,14 +193,13 @@ def normalizar_codigo(series: pd.Series) -> pd.Series:
 
 def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     """
-    Limpa e agrega o DataFrame base (V10 - Com UF e Fornecedor).
-    Mantém todos os logs e regras de exceção originais.
+    Limpa e agrega o DataFrame base.
+    MUDANÇA: Agora agrega também a coluna 'Despesas' para uso futuro.
     """
     print("[DEBUG] Iniciando preparar_df_base...")
     df = df_filtrado_e_normalizado.copy()
 
     # --- 1. Normalização e Limpeza Inicial ---
-    # Garante que Material é string limpa e numérica
     df['Material'] = (
         df['Material']
         .astype(str)
@@ -212,7 +208,6 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         .str.lstrip('0')
     )
 
-    # Captura de UF e Fornecedor (Mantendo para Itens e Louças) ---
     if 'UF' in df.columns:
         df['uf'] = df['UF'].fillna('ND').astype(str).str.strip().str.upper()
     else:
@@ -235,26 +230,39 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         st.error("Erro fatal: A coluna 'CFOP' não foi encontrada para a lógica de frete.")
         st.stop()
 
-    # Garante tipos numéricos
+    # Garante tipos numéricos básicos
     df['Valor líquido'] = pd.to_numeric(df['Valor líquido'], errors='coerce').fillna(0)
     df['Quantidade_Convertida'] = pd.to_numeric(df['Quantidade_Convertida'], errors='coerce').fillna(0)
+
+    # --- MUDANÇA: TRATAMENTO DA COLUNA DESPESAS ---
+    # Procura por "Despesas" ou "Vl.desp.imp." (comum no SAP), ou usa 0 se não achar
+    col_despesa = 'Despesas'
+    if col_despesa not in df.columns:
+        # Tenta achar variações comuns se o nome exato não vier
+        col_despesa = next((c for c in df.columns if 'desp' in c.lower()), None)
+    
+    if col_despesa:
+        df['vlr_despesas'] = pd.to_numeric(df[col_despesa], errors='coerce').fillna(0)
+    else:
+        df['vlr_despesas'] = 0.0
+    # ----------------------------------------------
 
     # --- 2. Separar Itens de Frete ---
     frete_cfops = {'2352', '1352','2352AA', '1352AA'}
     df['is_frete'] = df['CFOP'].astype(str).str.strip().isin(frete_cfops)
 
     # --- 3. Agrupar Itens e Fretes SEPARADAMENTE ---
-    # Chaves de agrupamento (UF e Fornecedor adicionados aqui)
     group_keys = ['Material', 'Descrição do item', 'Centro', 'uf', 'fornecedor']
     
     # Agrupa ITENS (is_frete == False)
+    # MUDANÇA: Adicionado 'vlr_despesas' na soma
     df_itens = df[~df['is_frete']].groupby(group_keys, as_index=False).agg(
         valor_item_total=('Valor líquido', 'sum'),
-        qtd_item_total=('Quantidade_Convertida', 'sum')
+        qtd_item_total=('Quantidade_Convertida', 'sum'),
+        despesas_total=('vlr_despesas', 'sum')  # <--- NOVA SOMA
     )
     
     # Agrupa FRETES (is_frete == True)
-    # Agrupamos frete apenas por Material/Centro para garantir o merge correto
     df_fretes = df[df['is_frete']].groupby(['Material', 'Centro'], as_index=False).agg(
         valor_frete_total=('Valor líquido', 'sum')
     )
@@ -267,15 +275,16 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
         how='left'
     )
     
-    # Preenche com 0 onde não tem frete
     df_final = df_final.fillna(0)
-
 
     # --- 5. Lógica de Totais e Preço Unitário ---
     df_final['valor_liquido'] = df_final['valor_item_total'] + df_final['valor_frete_total']
     df_final['quantidade'] = df_final['qtd_item_total']
+    
+    # Mantemos a coluna despesa separada para usar na próxima função
+    df_final['valor_despesas'] = df_final['despesas_total']
 
-    # CÁLCULO DO PREÇO UNITÁRIO REAL: (Total Gasto) / (Quantidade Peças)
+    # Cálculo Padrão Inicial (será ajustado na próxima função dependendo se é EX ou Nacional)
     df_final['preco_sem_imposto'] = np.where(
         df_final['quantidade'] > 0,
         df_final['valor_liquido'] / df_final['quantidade'],
@@ -284,7 +293,6 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     
     df_final['preco_anterior'] = 0 
 
-    # Renomeia para o padrão do sistema
     agrupado_final = df_final.rename(columns={
         'Material': 'codigo',
         'Descrição do item': 'descricao_item',
@@ -293,8 +301,8 @@ def preparar_df_base(df_filtrado_e_normalizado: pd.DataFrame) -> pd.DataFrame:
     
     print(f"[DEBUG] Concluído: preparar_df_base. {len(agrupado_final)} linhas geradas.")
     
-    # Retorna as colunas necessárias, incluindo UF e Fornecedor
-    colunas_finais = ['codigo', 'descricao_item', 'centro', 'uf', 'fornecedor', 'valor_liquido', 'quantidade', 'preco_sem_imposto']
+    # MUDANÇA: Retornar também a coluna 'valor_despesas'
+    colunas_finais = ['codigo', 'descricao_item', 'centro', 'uf', 'fornecedor', 'valor_liquido', 'valor_despesas', 'quantidade', 'preco_sem_imposto']
     colunas_presentes = [col for col in colunas_finais if col in agrupado_final.columns]
     
     return agrupado_final[colunas_presentes]
@@ -375,7 +383,8 @@ def calcular_mp_vetorizado(df: pd.DataFrame, linha_indicadores: pd.Series) -> pd
         mp_col.str.contains("Liga CLA", case=False),
         mp_col.str.contains("baixo chumbo", case=False),
         mp_col.str.contains("Liga fio máq", case=False) | mp_col.str.contains("Liga cartucho", case=False),
-        mp_col.str.contains("Cobre", case=False) | mp_col.str.contains("Corpo hidrometro", case=False) | mp_col.str.contains("LME - Cobre Prata", case=False),
+        mp_col.str.contains("Cobre", case=False)  | mp_col.str.contains("LME - Cobre Prata", case=False),
+        mp_col.str.contains("Corpo hidrometro", case=False),
         mp_col.str.contains("Níquel", case=False) | mp_col.str.contains("Niquel", case=False),
         mp_col.str.contains("Paládio", case=False) | mp_col.str.contains("Paladio", case=False),
         mp_col.str.contains("Zinco", case=False)
@@ -389,7 +398,8 @@ def calcular_mp_vetorizado(df: pd.DataFrame, linha_indicadores: pd.Series) -> pd
         (((cobre * 0.61) + (zinco * 0.36) + (chumbo * 0.03)) * dolar) * taxa_int / 1000,# CLA (Usa taxa_int)
         (((cobre * 0.62) + (zinco * 0.36) + (chumbo * 0.02)) * dolar) * taxa_int / 1000,# Baixo Chumbo (Usa taxa_int)
         (((cobre * 0.63) + (zinco * 0.37)) * dolar) * taxa_int / 1000,                  # Fio Maq/Cartucho (Usa taxa_int)
-        (cobre * dolar) / 1000,                                                         # Cobre Puro
+        (cobre * dolar) / 1000,                                                         # Cobre  Puro   
+        (cobre * dolar) / 1000,                                                         # Corpo Hidrometro                                                                                                      # Cobre Puro
         (niquel * dolar) / 1000,                                                        # Níquel
         (paladio * dolar ) / 31.1035,                                                   # Paládio
         (zinco + premio_item) * dolar / 1000                                            # Zinco (Usa premio_item)
@@ -492,15 +502,16 @@ def processar_itens_refatorado(
     df_historico_indicadores=None
 ):
     """
-    Processa itens usando dados individualizados por item (Inputs_Itens).
+    Processa itens aplicando agora as regras de PIS/COFINS (Nacional) e Despesas (Importado).
     """
     
     # 1. Filtros e Normalização
-    df_filtrado = excluir_sucata_e_beneficiamento(df_original)
+    df_filtrado = excluir_beneficiamento(df_original)
     prefixos_itens = ('10', '11', '30')
     df_itens_filtrados = df_filtrado[df_filtrado['Material'].str.startswith(prefixos_itens)].copy()
     df_normalizado = normalizar_quantidades(df_itens_filtrados, df_conversao)
     
+    # Aqui o df_processado já vem com a coluna 'valor_despesas' da função anterior
     df_processado = preparar_df_base(df_normalizado)
     if df_processado.empty: return pd.DataFrame()
 
@@ -528,7 +539,6 @@ def processar_itens_refatorado(
     referencia = referencia.rename(columns={'material': 'codigo', 'unamed8': 'principaismp'})
     referencia['codigo'] = normalizar_codigo(referencia['codigo'])
 
-    # SELEÇÃO DE COLUNAS DO INPUTS ITENS
     cols_input = ['codigo', 'numero_dias', 'mercado_perc', 'taxa_internacao', 'mo', 'pf', 'frete', 'premio']
     cols_existentes = [c for c in cols_input if c in inputs_itens.columns]
     
@@ -565,14 +575,64 @@ def processar_itens_refatorado(
         
         df_processado['numero_dias'] = pd.to_numeric(df_processado['numero_dias'], errors='coerce')
         df_processado['prazo_ref'] = pd.to_numeric(df_processado['prazo_ref'], errors='coerce')
-        # Prioridade: Input Manual > Tabela Prazos > Padrão 30
         df_processado['numero_dias'] = df_processado['numero_dias'].fillna(df_processado['prazo_ref'])
     else:
         df_processado['prazo_ref'] = np.nan
     
     df_processado.drop(columns=['chave_match', 'prazo_ref', 'fornecedor_ref'], inplace=True, errors='ignore')
 
-    # 6. Cálculo Inicial
+    # ==============================================================================
+    # 🆕 NOVA LÓGICA DE PREÇIFICAÇÃO (PIS/COFINS E DESPESAS IMPORTAÇÃO)
+    # ==============================================================================
+    
+    # A. Recupera o Fator do Ano (Inputs Fixos)
+    fator_pis_cofins = 1.0
+    if not inputs_fixos.empty and 'Conversao_pis_cofins' in inputs_fixos.columns:
+        val = inputs_fixos['Conversao_pis_cofins'].iloc[0]
+        if val > 0:
+            fator_pis_cofins = val
+            print(f"[LOGICA] Aplicando Fator PIS/COFINS do ano: {fator_pis_cofins}")
+
+    # B. Define as Máscaras (Filtros)
+    mask_louca = df_processado['codigo'].astype(str).str.startswith('12')
+    mask_importado = df_processado['uf'].astype(str).str.strip().str.upper() == 'EX'
+    mask_excecao_cod = (
+        df_processado['codigo'].astype(str).str.contains('2833000') | 
+        df_processado['codigo'].astype(str).str.contains('3267700')
+    )
+
+    # 1. Salva o valor original bruto para auditoria futura
+    df_processado['valor_fatura_bruto'] = df_processado['valor_liquido'] 
+
+    # 2. Definição das Regras
+    mask_regra_importado = (mask_importado) & (~mask_louca)
+    mask_regra_nacional = (~mask_importado) & (~mask_louca) & (~mask_excecao_cod)
+
+    # 3. Ajusta a coluna 'valor_liquido' para virar VALOR LÍQUIDO REAL (NET)
+    # ----------------------------------------------------------------------
+    
+    # A) Importados: Soma Despesas ao Total da Nota
+    df_processado.loc[mask_regra_importado, 'valor_liquido'] = (
+        df_processado.loc[mask_regra_importado, 'valor_liquido'] + 
+        df_processado.loc[mask_regra_importado, 'valor_despesas']
+    )
+
+    # B) Nacionais: Aplica o Fator para tirar PIS/COFINS do Total
+    if fator_pis_cofins != 1.0:
+        df_processado.loc[mask_regra_nacional, 'valor_liquido'] = (
+            df_processado.loc[mask_regra_nacional, 'valor_liquido'] * fator_pis_cofins
+        )
+
+    # 4. Recalcula o Preço Unitário para ficar coerente com o novo Total Net
+    df_processado['preco_sem_imposto'] = np.where(
+        df_processado['quantidade'] > 0,
+        df_processado['valor_liquido'] / df_processado['quantidade'],
+        0
+    )
+
+    # ==============================================================================
+
+    # 6. Cálculo Inicial (Referência de Mercado)
     df_processado = calcular_ref_mercado_vetorizado(df_processado, ind_atual, ind_anterior_imediato)
 
     # 7. Recálculo Dinâmico (Regra de Ouro - Indexadores)
@@ -626,13 +686,14 @@ def processar_itens_refatorado(
     df_processado[cols_calc] = df_processado[cols_calc].apply(pd.to_numeric, errors='coerce')
     
     condicao_saving = (df_processado['ref_merc'] > 0) & df_processado['ref_merc'].notna()
+    
+    # O 'valor_liquido' AGORA JÁ É LÍQUIDO (NET). 
+    # Então podemos comparar direto com o Ref Merc (que também é NET).
     df_processado['saving'] = np.where(condicao_saving, (df_processado['ref_merc'] * df_processado['quantidade']) - df_processado['valor_liquido'], 0)
     
     denominador = df_processado['valor_liquido'].replace(0, np.nan)
     df_processado['saving_perc'] = (df_processado['saving'] / denominador)
     
-    # Só invalidamos o saving se o Reference Market for Zero ou Negativo.
-    # Para commodities, o ref_merc é calculado independente do histórico.
     no_calc = (df_processado['ref_merc'].fillna(0) <= 0)
     df_processado.loc[no_calc, ['saving', 'saving_perc']] = np.nan
 
@@ -641,6 +702,8 @@ def processar_itens_refatorado(
     df_processado['saving_perc'] = df_processado['saving_perc'].round(4)
 
     df_processado = adicionar_data(df_processado, df_original)
+    
+    # Renomeia no final para exibição
     df_processado = df_processado.rename(columns={'Data': 'data', 'valor_liquido': 'valor_liquido_total'})
 
     final_cols = [
@@ -648,14 +711,15 @@ def processar_itens_refatorado(
         'indexador', 'principaismp', 
         'mo_base_tm', 'mercado_perc', 'numero_dias', 
         'taxa_internacao', 'mo', 'pf', 'frete', 'premio', 
-        'quantidade', 'valor_liquido_total', 
+        'quantidade', 'valor_liquido_total', 'valor_fatura_bruto', # Adicionei valor_fatura_bruto aqui para você conferir
         'preco_sem_imposto', 'preco_anterior', 'data_preco_anterior', 'ref_merc', 'saving', 'saving_perc'
     ]
     
+    # Garante que colunas novas existam
     for col in final_cols:
         if col not in df_processado.columns: df_processado[col] = np.nan
 
-    cols_moeda = ['ref_merc', 'saving', 'valor_liquido_total', 'preco_anterior', 'preco_sem_imposto', 'premio', 'mo_base_tm']
+    cols_moeda = ['ref_merc', 'saving', 'valor_liquido_total', 'valor_fatura_bruto', 'preco_anterior', 'preco_sem_imposto', 'premio', 'mo_base_tm']
     for c in cols_moeda:
         if c in df_processado.columns:
             df_processado[c] = df_processado[c].round(2)
@@ -1059,6 +1123,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
     - Obedece estritamente as colunas do item: 'mo', 'pf', 'frete'.
     - Mantém TODAS as fórmulas químicas de MP detalhadas.
     - Se o item tiver 0 na planilha, calcula 0. Se tiver valor, calcula o valor.
+    - AGORA MOSTRA A REGRA DE PREÇO (PIS/COFINS ou DESPESAS IMPORTAÇÃO).
     """
     st.markdown("---")
     st.header("🕵️‍♂️ ULTRA DEBUG: Auditoria de Fórmulas (Granular)")
@@ -1147,6 +1212,15 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
 
         tbf_taxa = float(ind_atual.get('TBF Estimada', 0.0) or 0.0) / 100
         
+        # --- NOVO: PEGA O FATOR PIS/COFINS PARA EXIBIÇÃO ---
+        fator_pis_cofins_dbg = 1.0
+        if not inputs_fixos.empty and 'Conversao_pis_cofins' in inputs_fixos.columns:
+            try:
+                val = float(inputs_fixos['Conversao_pis_cofins'].iloc[0])
+                if val > 0: fator_pis_cofins_dbg = val
+            except: pass
+        # ---------------------------------------------------
+
     except Exception as e:
         st.error(f"Erro crítico inputs Debug: {e}")
         return
@@ -1158,6 +1232,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
         with c_dbg1:
             st.markdown("### 📋 Linha 'ATUAL' Completa")
             st.write(ind_atual)
+            st.info(f"Fator PIS/COFINS (Lido): **{fator_pis_cofins_dbg}**")
         with c_dbg2:
             st.markdown("### 🔬 Teste de Tipos (Colunas Críticas)")
             cols_teste = ['Dólar', 'Cobre', 'Zinco', 'Níquel', 'IPC China', 'IGP-M']
@@ -1170,7 +1245,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
 
     # --- 2. PREPARAÇÃO DADOS DE TRABALHO ---
     df_work = df_resultado.copy()
-    for col in ['principaismp', 'indexador', 'tipo', 'codigo', 'descricao_item']:
+    for col in ['principaismp', 'indexador', 'tipo', 'codigo', 'descricao_item', 'uf']:
         if col not in df_work.columns: df_work[col] = ''
         df_work[col] = df_work[col].astype(str).replace('nan', '')
     
@@ -1185,7 +1260,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
 
     # !!! CRÍTICO: Carrega as colunas novas do item para o Debug !!!
     cols_params = ['preco_anterior', 'mo_base_tm', 'mercado_perc', 'numero_dias', 
-                   'mo', 'pf', 'frete', 'premio', 'taxa_internacao']
+                   'mo', 'pf', 'frete', 'premio', 'taxa_internacao', 'valor_despesas', 'valor_liquido_total', 'quantidade']
     
     for c in cols_params:
         if c not in df_work.columns: df_work[c] = 0.0
@@ -1213,6 +1288,48 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
         
         with st.expander(f" {titulo} | {item['codigo']} - {item['descricao_item']}", expanded=False):
             try:
+                # =========================================================
+                # NOVO BLOCO DE VISUALIZAÇÃO DE PREÇIFICAÇÃO (PIS/COFINS)
+                # =========================================================
+                st.markdown("#### 0. Regra de Precificação (Novo)")
+                
+                is_louca = str(item['codigo']).startswith('12') or 'lou' in str(item.get('tipo', '')).lower()
+                is_ex = str(item['uf']).strip().upper() == 'EX'
+                cod = str(item['codigo'])
+                is_excecao = '2833000' in cod or '3267700' in cod
+                
+                vlr_liq = item['valor_liquido_total_num']
+                vlr_desp = item['valor_despesas_num']
+                qtd = item['quantidade_num']
+                
+                if is_ex and not is_louca:
+                    st.info("📦 **Regra: IMPORTADO (UF=EX)**")
+                    st.write(f"Vlr Líquido: R$ {vlr_liq:,.2f} | Despesas: R$ {vlr_desp:,.2f} | Qtd: {qtd}")
+                    if qtd > 0:
+                        calc_imp = (vlr_liq + vlr_desp) / qtd
+                        st.code(f"Preço = ({vlr_liq:.2f} + {vlr_desp:.2f}) / {qtd:.0f} = R$ {calc_imp:.4f}")
+                    else:
+                        st.error("Quantidade Zero.")
+                
+                elif not is_ex and not is_louca and not is_excecao:
+                    st.info(f"🇧🇷 **Regra: NACIONAL (PIS/COFINS)** | Fator: {fator_pis_cofins_dbg}")
+                    if qtd > 0:
+                        preco_cru = vlr_liq / qtd
+                        preco_final = preco_cru * fator_pis_cofins_dbg
+                        st.write(f"Preço Original (s/ ajuste): R$ {preco_cru:.4f}")
+                        st.code(f"Preço Final = {preco_cru:.4f} * {fator_pis_cofins_dbg} = R$ {preco_final:.4f}")
+                    else:
+                        st.error("Quantidade Zero.")
+                
+                else:
+                    motivo = "Louça" if is_louca else ("Exceção Código" if is_excecao else "Padrão")
+                    st.warning(f"🛡️ **Regra: SEM AJUSTE** ({motivo})")
+                    if qtd > 0:
+                        st.write(f"Preço = {vlr_liq:.2f} / {qtd} = R$ {vlr_liq/qtd:.4f}")
+
+                st.divider()
+                # =========================================================
+
                 c1, c2 = st.columns([0.4, 0.6])
                 
                 with c1:
@@ -1235,7 +1352,7 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                         if pd.notna(data_compra_raw): st.write(f"📅 **Data:** {data_compra_raw}")
 
                 with c2:
-                    st.markdown("### 📝 Memória de Cálculo")
+                    st.markdown("### 📝 Memória de Cálculo (Ref. Mercado)")
                     
                     if tipo_calculo == 'commodity':
                         dol = get_ind(ind_anterior_imediato, 'Dólar')
@@ -1318,6 +1435,11 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
                             st.markdown("**Fórmula:** (Cobre * Dólar) / 1000")
                             mp_calc = (cu * dol) / 1000
                             st.code(f"MP = ({cu:.2f} * {dol:.4f}) / 1000 = {mp_calc:.4f}")
+                        elif "CORPO HIDROMETRO" in mp_nome:
+                            st.markdown("**Fórmula:** (Cobre * Dólar) / 1000")
+                            # Calcula para exibir
+                            mp_calc = (cu * dol) / 1000
+                            st.code(f"MP = ({cu:.2f} * {dol:.4f} / 1000 = {mp_calc:.4f}")
                         
                         # --- CÁLCULO CUSTOS ADICIONAIS (SEM REGRAS DE EXCEÇÃO) ---
                         # Aqui está a mudança: Não tem IF. Tem conta direta.
@@ -1467,4 +1589,4 @@ def exibir_ultra_debug(df_resultado: pd.DataFrame, df_indicadores: pd.DataFrame,
             auditar_exemplo(ex.iloc[0], 'louca')
         else:
             st.warning("⚠️ Louças encontradas mas com preço zerado.")
-            auditar_exemplo(loucas.iloc[0], 'louca')    
+            auditar_exemplo(loucas.iloc[0], 'louca')
