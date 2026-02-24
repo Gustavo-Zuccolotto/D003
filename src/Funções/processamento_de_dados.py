@@ -115,9 +115,14 @@ def excluir_beneficiamento(df_original: pd.DataFrame) -> pd.DataFrame:
     else:
         st.error("Erro fatal: Coluna 'Cliente/Fornec' não encontrada no arquivo 'Completo'.")
         st.stop()
+
+    # --- 2. NOVA LÓGICA: Exclusão de CFOPs Adicionais ---
+    # Pega apenas os 4 primeiros caracteres para garantir que ignora sufixos como "AA", "AB" etc.
+    cfops_excluir = ['1949', '2949', '1903', '2903', '1911', '2911']
+    mask_cfops = df_filtrado['CFOP'].str[:4].isin(cfops_excluir)
     
-    # --- Aplica a exclusão ---
-    mask_excluir = mask_benef # <--- AGORA SÓ EXCLUI BENEFICIAMENTO
+    # --- Aplica a exclusão conjunta (Beneficiamento OU CFOPs bloqueados) ---
+    mask_excluir = mask_benef | mask_cfops 
     df_final = df_filtrado[~mask_excluir].copy()
     
     return df_final

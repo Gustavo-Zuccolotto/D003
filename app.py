@@ -36,6 +36,9 @@ from src.Componentes.botões import exibir_botao_voltar, criar_botao_padrao
 from src.Componentes.kpi import exibir_kpis
 from src.Estilo.customizar_estilos import carregar_estilos
 
+# (Adicione junto aos outros imports da src.Funcoes)
+from src.Funções.projecoes_orcamento import inicializar_aba_projecoes, criar_pool_hibrido, gerar_orcamento_anual
+
 img_icone = Image.open("mini-neo.png")
 
 # --- 1. CONFIGURAÇÃO INICIAL E IMPORTS ---
@@ -99,12 +102,13 @@ def renderizar_configuracoes():
     st.info(f"Arquivo local: `{planilha}`")
 
     # --- DEFINIÇÃO DAS 5 ABAS (ADICIONADO MO TM) ---
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
-        " Fornecedores e Compradores", 
-        " Cadastros & Custos", 
-        " Ref. Compras (Histórico)",
-        " Inputs Anuais",
-        " MO TM"
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+        "Fornecedores e Compradores", 
+        "Cadastros & Custos", 
+        "Ref. Compras (Histórico)",
+        "Inputs Anuais",
+        "MO TM",
+        "Orçamento & Projeções" # <--- NOVA ABA
     ])
 
     # ---------------------------------------------------------------------
@@ -402,6 +406,35 @@ def renderizar_configuracoes():
         except Exception as e:
             st.error(f"Erro ao carregar MO TM: {e}")
 
+    # ---------------------------------------------------------------------
+    # ABA 6: ORÇAMENTO E PROJEÇÕES (NOVO)
+    # ---------------------------------------------------------------------
+    with tab6:
+        st.subheader(" 📈 Projeções Econômicas para o Orçamento (Forecast)")
+        st.write("Preencha os valores futuros esperados. O sistema usará os dados reais do passado e engatará nestas projeções.")
+        
+        ano_orcamento = st.number_input("Ano Base do Orçamento (Ex: 2026)", min_value=2024, max_value=2100, value=datetime.now().year + 1)
+        
+        try:
+            # Puxa e cria as colunas se não existirem
+            df_proj = inicializar_aba_projecoes(planilha, ano_orcamento)
+            
+            st.info("💡 **Dica:** Preencha os valores em dólar para metais (ex: 9800.50), inflação em percentual decimal (ex: 0.50), e moedas em reais (ex: 5.70).")
+            
+            df_proj_edit = st.data_editor(
+                df_proj,
+                key="ed_projecoes",
+                num_rows="dynamic",
+                use_container_width=True
+            )
+            
+            if st.button(" Salvar Tabela de Projeções"):
+                atualizar_aba_completa(planilha, "Projecoes_Indicadores", df_proj_edit)
+                st.success("Projeções salvas com sucesso!")
+                
+        except Exception as e:
+            st.error(f"Erro ao carregar aba de projeções: {e}")
+
 # --- RENDERIZAÇÃO DAS TELAS ---
 
 if st.session_state.pagina_atual == 'config':
@@ -452,6 +485,80 @@ else:
         st.info("ℹ As tabelas de Conversão, Inputs Manuais e Referências serão carregadas automaticamente do Excel.")
         
         main_file = st.file_uploader("Carregue o relatório mensal (Excel Exportado)", type=["xlsx", "xls"])  
+    
+    # =======================================================================
+    # 🚀 MÓDULO DE PLANEJAMENTO E ORÇAMENTO (GATILHO DE JANEIRO)
+    # =======================================================================
+    # =======================================================================
+    # 🚀 MÓDULO DE PLANEJAMENTO E ORÇAMENTO (GATILHO OBRIGATÓRIO DE JANEIRO)
+    # =======================================================================
+    # =======================================================================
+    # 🚀 MÓDULO DE PLANEJAMENTO E ORÇAMENTO (GATILHO OBRIGATÓRIO DE JANEIRO)
+    # =======================================================================
+    if mes_input_nome == "Janeiro":
+        with st.container(border=True):
+            st.markdown(f"### 🚀 Planejamento Orçamentário ({ano_input})")
+            st.warning("⚠️ **Ação Necessária:** O mês de Janeiro exige o preenchimento das projeções econômicas para o ano. Preencha a tabela abaixo antes de gerar o orçamento.")
+            
+            try:
+                # Puxa a tabela e garante que ela tem as colunas do ano selecionado
+                df_proj = inicializar_aba_projecoes(planilha, ano_input)
+                st.info("💡 **Dica:** Dólar em Reais (ex: 5.70), Inflação em decimal (ex: 0.50 = 0,5%), Metais em USD (ex: 9800.50).")
+                
+                # Exibe a tabela de edição AQUI MESMO NA HOME
+                df_proj_edit = st.data_editor(
+                    df_proj,
+                    key="ed_projecoes_home",
+                    num_rows="dynamic",
+                    use_container_width=True
+                )
+                
+                # O botão mágico
+                # O botão mágico
+                if criar_botao_padrao(f"Salvar Projeções e Gerar Orçamento {ano_input}", "📊", "btn_orcamento"):
+                    with st.spinner("Salvando projeções e processando cálculo Base Zero para o ano todo..."):
+                        
+                        # Salva o que a pessoa acabou de preencher na tela
+                        atualizar_aba_completa(planilha, "Projecoes_Indicadores", df_proj_edit)
+                        
+                        # ---> MUDANÇA AQUI: CARREGA TUDO DIRETO DO ARQUIVO LOCAL! <---
+                        # Não depende mais do arquivo mensal do SAP nem do session_state
+                        df_hist_real = ler_aba_como_df(planilha, "Indicadores_Economicos")
+                        compras_memoria = carregar_dados_compras_ano_anterior(planilha, ano_input - 1)
+                        _, inputs_memoria = carregar_inputs_manuais(planilha, ano_input)
+                        ref_memoria = carregar_referencia_itens(planilha)
+                        mo_memoria = carregar_mo_tm(planilha)
+
+                        if compras_memoria.empty:
+                            st.error("❌ Aba 'Ref_Compras' vazia. Impossível gerar orçamento sem histórico da última compra.")
+                        else:
+                            # Cria o Pool Híbrido
+                            pool_hibrido = criar_pool_hibrido(df_hist_real, df_proj_edit, ano_input)
+                            
+                            # Dispara o motor de cálculo
+                            df_orcamento = gerar_orcamento_anual(
+                                df_compras=compras_memoria, 
+                                inputs_itens=inputs_memoria, 
+                                referencia=ref_memoria,    
+                                df_mo_tm=mo_memoria,              
+                                df_pool_hibrido=pool_hibrido, 
+                                ano_base=ano_input,
+                                planilha=planilha
+                            )
+                            
+                            if not df_orcamento.empty:
+                                # Salva na memória global para o Ultra Debug poder acessar depois
+                                st.session_state['orcamento_df'] = df_orcamento
+                                st.session_state['orcamento_pool'] = pool_hibrido
+                                st.session_state['orcamento_ano'] = ano_input
+                                
+                                # Oculta as colunas de "matemática" do usuário normal e mostra só os meses
+                                cols_para_mostrar = ['codigo', 'descricao_item', 'indexador', 'principaismp', 'data_preco_anterior'] + [c for c in df_orcamento.columns if '/' in c]
+                                
+                                st.success(f"🎉 Projeções salvas e Orçamento de {ano_input} gerado com sucesso (Aba: 'Valor_Orcado')!")
+                                st.dataframe(df_orcamento[cols_para_mostrar].head(20), use_container_width=True)
+            except Exception as e:
+                st.error(f"Erro na geração do orçamento: {e}")
 
     if main_file: 
         try:
@@ -462,15 +569,24 @@ else:
             
             with st.spinner("Carregando dados do Excel..."):
                 mapa_conversao = carregar_planilha_conversao(planilha)
-                
+                st.session_state.mapa_conversao = mapa_conversao # NOVO
+                    
                 # 1. Load All Auxiliary Tables
                 inputs_fixos, inputs_itens = carregar_inputs_manuais(planilha, ano_input)
                 st.session_state.inputs_fixos_guardados = inputs_fixos
-                
+                st.session_state.inputs_itens = inputs_itens # NOVO
+                    
                 df_mo_tm = carregar_mo_tm(planilha)
+                st.session_state.df_mo_tm = df_mo_tm # NOVO
+                
                 compras_ano_anterior = carregar_dados_compras_ano_anterior(planilha, ano_input - 1)
+                st.session_state.compras_ano_anterior = compras_ano_anterior # NOVO
+                    
                 referencia_itens = carregar_referencia_itens(planilha)
+                st.session_state.referencia_itens = referencia_itens # NOVO
+                    
                 tabela_compradores = carregar_ref_compradores(planilha) 
+                st.session_state.tabela_compradores = tabela_compradores # NOVO
 
                 # --- CORREÇÃO: CARREGAR PRAZOS (COM LIMPEZA DE VÍRGULA) ---
                 # --- CARREGAR PRAZOS (MODO LOCAL) ---
@@ -577,23 +693,29 @@ else:
                 st.warning(f"Há **{len(df_orphans)} itens** novos. Preencha a tabela abaixo e salve.")
 
                 # --- 2. PREPARAR AS LISTAS BASE ---
+                # --- 2. PREPARAR AS LISTAS BASE ---
                 def get_base_options(ref_df, cols_ref, current_df, col_current):
                     opts = []
-                    for c in cols_ref:
-                        if c in ref_df.columns:
-                            opts += [str(x) for x in ref_df[c].unique() if str(x) != 'nan' and x]
-                    if col_current in current_df.columns:
+                    if ref_df is not None and not ref_df.empty:
+                        for c in cols_ref:
+                            if c in ref_df.columns:
+                                opts += [str(x) for x in ref_df[c].unique() if str(x) != 'nan' and x]
+                    if current_df is not None and not current_df.empty and col_current in current_df.columns:
                         opts += [str(x) for x in current_df[col_current].unique() if str(x) != 'nan' and x]
                     return sorted(list(set(opts)))
 
+                # Pega da sessão as referências atualizadas
+                ref_itens_atual = st.session_state.get('referencia_itens', pd.DataFrame())
+                tab_compradores_atual = st.session_state.get('tabela_compradores', pd.DataFrame())
+
                 base_lists = {
-                    'indexadores': get_base_options(referencia_itens, ['indexador'], df_orphans, 'x'),
-                    'categorias': get_base_options(tabela_compradores, ['Categoria'], df_orphans, 'x'),
-                    'compradores': get_base_options(tabela_compradores, ['Comprador'], df_orphans, 'x'),
-                    'tmat': get_base_options(referencia_itens, ['tmat', 'TMat'], df_orphans, 'TMat'),
-                    'grp_merc': get_base_options(referencia_itens, ['grpmerc', 'Grp.merc.', 'grp.merc.'], df_orphans, 'Grp.merc.'),
-                    'umb': get_base_options(referencia_itens, ['umb', 'UMB'], df_orphans, 'UMB'),
-                    'mp': get_base_options(referencia_itens, ['principaismp', 'Principais MP'], df_orphans, 'x'),
+                    'indexadores': get_base_options(ref_itens_atual, ['indexador'], df_orphans, 'x'),
+                    'categorias': get_base_options(tab_compradores_atual, ['Categoria'], df_orphans, 'x'),
+                    'compradores': get_base_options(tab_compradores_atual, ['Comprador'], df_orphans, 'x'),
+                    'tmat': get_base_options(ref_itens_atual, ['tmat', 'TMat'], df_orphans, 'TMat'),
+                    'grp_merc': get_base_options(ref_itens_atual, ['grpmerc', 'Grp.merc.', 'grp.merc.'], df_orphans, 'Grp.merc.'),
+                    'umb': get_base_options(ref_itens_atual, ['umb', 'UMB'], df_orphans, 'UMB'),
+                    'mp': get_base_options(ref_itens_atual, ['principaismp', 'Principais MP'], df_orphans, 'x'),
                     'classificacoes': ["Direto", "Indireto", "Consumo"]
                 }
 
@@ -1039,6 +1161,8 @@ else:
                         inputs_fixos=st.session_state.inputs_fixos_guardados,
                         df_historico_indicadores=hist_ind 
                     )
+                
+                
 
             # ... (CÓDIGO ANTERIOR DO ULTRA DEBUG) ...
             
@@ -1133,3 +1257,15 @@ else:
                                 
                     except Exception as e:
                         st.error(f" Erro fatal ao salvar: {e}")
+    
+    # ==============================================================================
+    # 🔮 ULTRA DEBUG DO FORECAST (INDEPENDENTE DA PLANILHA MENSAL)
+    # ==============================================================================
+    if st.session_state.get('show_dev_mode', False):
+        if 'orcamento_df' in st.session_state and not st.session_state['orcamento_df'].empty:
+            from src.Funções.projecoes_orcamento import exibir_ultra_debug_forecast
+            exibir_ultra_debug_forecast(
+                st.session_state['orcamento_df'],
+                st.session_state['orcamento_pool'],
+                st.session_state['orcamento_ano']
+            )
